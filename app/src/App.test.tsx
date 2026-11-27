@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { NAV_ITEMS } from './data/navigation'
 
 describe('application shell navigation', () => {
-  it('exposes the Build 1 module destinations', () => {
+  it('exposes the Build 2 module destinations', () => {
     expect(NAV_ITEMS.map((item) => item.id)).toEqual([
       'dashboard',
       'intake',
@@ -13,12 +13,13 @@ describe('application shell navigation', () => {
     ])
   })
 
-  it('does not include retired demo navigation routes', () => {
-    const paths = NAV_ITEMS.map((item) => item.path)
-    expect(paths).not.toContain('/overview')
-    expect(paths).not.toContain('/follow-ups')
-    expect(paths).not.toContain('/meetings')
-    expect(paths).not.toContain('/approvals-planning')
-    expect(paths).not.toContain('/execution')
+  it('marks implemented modules as available', () => {
+    expect(NAV_ITEMS.find((item) => item.id === 'intake')?.available).toBe(true)
+    expect(NAV_ITEMS.find((item) => item.id === 'requests')?.available).toBe(
+      true,
+    )
+    expect(
+      NAV_ITEMS.find((item) => item.id === 'administration')?.available,
+    ).toBe(true)
   })
 })

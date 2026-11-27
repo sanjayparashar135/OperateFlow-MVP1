@@ -1,0 +1,20 @@
+import type { AuthUser } from './api'
+
+export function formatRoleLabel(role: AuthUser['role']): string {
+  switch (role) {
+    case 'REQUESTER':
+      return 'Requester'
+    case 'SOLUTION_ARCHITECT':
+      return 'Solution Architect'
+    case 'PROJECT_MANAGER':
+      return 'Project Manager'
+    case 'ADMINISTRATOR':
+      return 'Administrator'
+    case 'DEVELOPMENT_LEAD':
+      return 'Development Lead'
+    case 'DEVELOPER':
+      return 'Developer'
+    default:
+      return role
+  }
+}

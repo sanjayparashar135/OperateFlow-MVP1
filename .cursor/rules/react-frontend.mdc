@@ -20,6 +20,8 @@ alwaysApply: false
 ## Data
 - Call the versioned backend API (`/api/v1/*`). Do not hardcode business transactions.
 - Keep secrets out of the frontend bundle.
+- In Demo Mode, persona selection and header switching must go through server session APIs; remount or clear persona-specific UI state on switch.
+- Intelligent Intake is a split chat + live form experience; never simulate token streaming or fabricate observability metrics.
 
 ## Quality
 - Typecheck, lint, and production build must pass for changed frontend code.

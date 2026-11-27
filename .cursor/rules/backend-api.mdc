@@ -13,13 +13,17 @@ alwaysApply: false
 
 ## Cross-cutting
 - Structured logging with request correlation IDs (`x-request-id`).
-- Centralized error handling; never log credentials or secrets.
-- CORS limited to local development origins; bind to localhost in development.
+- Centralized error handling; never log credentials, passwords, or session tokens.
+- CORS limited to local development origins with credentials when using cookie sessions.
+- Enforce server-side authorization on protected routes; draft ownership is private to requesters.
+- `AUTH_MODE=demo` persona endpoints must return 404 when Demo Mode is off; never silently enable demo.
+- Login rate limiting applies only to password login, not demo persona selection.
 - Graceful shutdown: close HTTP server and disconnect Prisma.
 
 ## Persistence
 - Prefer minimal, approved schemas. No fictional seed data for business entities.
 - Use Prisma migrations for schema changes.
+- AI conversations and observability traces/spans are first-class PostgreSQL models; never fabricate metrics.
 
 ## Quality
 - Cover health/ready and persistence checks with Vitest where applicable.

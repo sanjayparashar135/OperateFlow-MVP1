@@ -19,7 +19,9 @@
     "db:migrate": "npm run db:migrate -w server",
     "db:generate": "npm run db:generate -w server",
     "persistence:test": "npm run persistence:test -w server",
-    "persistence:restart": "npm run persistence:restart -w server"
+    "persistence:restart": "npm run persistence:restart -w server",
+    "seed:dev-users": "npm run seed:dev-users -w server",
+    "seed:demo-personas": "npm run seed:demo-personas -w server"
   },
   "engines": {
     "node": ">=20.19"
@@ -31,6 +33,7 @@
     "prisma@7.10.1": true,
     "@prisma/engines@7.10.1": true,
     "@prisma/client@7.10.1": true,
-    "esbuild@0.28.2": true
+    "esbuild@0.28.2": true,
+    "argon2@0.45.2": true
   }
 }

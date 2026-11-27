@@ -60,6 +60,11 @@ Teams, Outlook, resource assignment, status follow-ups, RAG, embeddings, service
 
 ## Build discipline
 
-- Build 1 establishes application foundation and UI shell only.
-- Later builds implement roadmap items above under explicit approval.
-- Empty transactional database at foundation; no fictional business seed data.
+- Prioritize demonstrable business value and functional AI capabilities for MVP1.
+- Avoid unnecessary production-level complexity; document simulated integrations and production limitations clearly.
+- Build 1 establishes application foundation and UI shell.
+- Build 2 adds authentication modes (`AUTH_MODE=demo` persona selection for demos; retained local password auth), RBAC, versioned intake templates, and draft intake.
+- Build 3 adds real OpenAI Intelligent Intake (Responses API + structured outputs, lightweight named-agent orchestration, template-guided extraction) and PostgreSQL-backed AI observability (traces/spans, tokens, estimated CAD cost). Final submission and external tickets remain deferred.
+- Demo Mode uses database-backed personas (Requester, Solution Architect, Project Manager, Development Lead, Developer). Development Lead holds Administration and Observability demo permissions. Enterprise SSO remains deferred for future client deployments.
+- Later builds implement remaining roadmap items under explicit approval.
+- Seed only authorized development/demo users and template reference data — not fictional business transactions.

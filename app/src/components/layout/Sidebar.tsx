@@ -1,6 +1,7 @@
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { OperateFlowMark } from '../brand/OperateFlowMark'
-import { NAV_ITEMS } from '../../data/navigation'
+import { useAuth } from '../../context/AuthContext'
+import { visibleNavItems } from '../../data/navigation'
 
 interface SidebarProps {
   open: boolean
@@ -13,6 +14,8 @@ function isNavActive(pathname: string, itemPath: string): boolean {
 
 export function Sidebar({ open, onNavigate }: SidebarProps) {
   const { pathname } = useLocation()
+  const { permissions } = useAuth()
+  const items = visibleNavItems(permissions)
 
   return (
     <aside
@@ -44,14 +47,14 @@ export function Sidebar({ open, onNavigate }: SidebarProps) {
           Workspace
         </p>
         <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-          {NAV_ITEMS.map((item) => {
+          {items.map((item) => {
             const Icon = item.icon
             const active = isNavActive(pathname, item.path)
             return (
               <li key={item.id}>
                 <NavLink
                   to={item.path}
-                  end
+                  end={item.path === '/dashboard'}
                   onClick={onNavigate}
                   className={`group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
                     active

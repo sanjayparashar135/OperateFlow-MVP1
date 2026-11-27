@@ -8,11 +8,270 @@ datasource db {
 }
 
 /// Foundation probe model — validates migrations and persistence only.
-/// Not a business entity; transactional domains arrive in later builds.
 model SchemaProbe {
   id        String   @id @default(cuid())
   key       String   @unique
   value     String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+enum UserRole {
+  REQUESTER
+  SOLUTION_ARCHITECT
+  PROJECT_MANAGER
+  ADMINISTRATOR
+  DEVELOPMENT_LEAD
+  DEVELOPER
+}
+
+enum FieldScope {
+  PROJECT
+  FLOW
+}
+
+enum IntegrationPlatform {
+  OIC
+  OMFT
+}
+
+enum FlowRequestType {
+  NEW
+  ENHANCEMENT
+}
+
+enum RequiredMode {
+  MANDATORY
+  OPTIONAL
+  CONDITIONAL
+}
+
+enum FieldDataType {
+  STRING
+  TEXT
+  DATE
+  ENUM
+  MULTI_ENUM
+  BOOLEAN
+}
+
+enum IntakeRequestStatus {
+  DRAFT
+}
+
+model User {
+  id                      String         @id @default(cuid())
+  email                   String         @unique
+  name                    String
+  passwordHash            String
+  role                    UserRole
+  isActive                Boolean        @default(true)
+  canAccessObservability  Boolean        @default(false)
+  createdAt               DateTime       @default(now())
+  updatedAt               DateTime       @updatedAt
+  sessions                Session[]
+  intakeRequests          IntakeRequest[]
+  aiTraces                AiTrace[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model IntakeTemplate {
+  id          String                @id @default(cuid())
+  key         String
+  name        String
+  version     Int
+  isPublished Boolean               @default(false)
+  createdAt   DateTime              @default(now())
+  publishedAt DateTime?
+  fields      IntakeTemplateField[]
+  requests    IntakeRequest[]
+
+  @@unique([key, version])
+  @@index([key, isPublished])
+}
+
+model IntakeTemplateField {
+  id               String               @id @default(cuid())
+  templateId       String
+  fieldKey         String
+  scope            FieldScope
+  platform         IntegrationPlatform?
+  requestType      FlowRequestType?
+  groupKey         String
+  label            String
+  description      String               @default("")
+  dataType         FieldDataType
+  allowedValues    Json?
+  requiredMode     RequiredMode
+  condition        Json?
+  displayOrder     Int
+  aiGuidance       String               @default("")
+  exampleText      String               @default("")
+  validationRules  Json?
+  systemManaged    Boolean              @default(false)
+  structurallyEssential Boolean         @default(false)
+  template         IntakeTemplate       @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@unique([templateId, fieldKey, scope, platform, requestType])
+  @@index([templateId, displayOrder])
+}
+
+model IntakeRequest {
+  id                   String              @id @default(cuid())
+  publicId             String              @unique
+  status               IntakeRequestStatus @default(DRAFT)
+  templateId           String
+  templateVersion      Int
+  requesterId          String
+  projectValues        Json                @default("{}")
+  completenessPercent  Int                 @default(0)
+  contentRevision      Int                 @default(0)
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+  template             IntakeTemplate      @relation(fields: [templateId], references: [id])
+  requester            User                @relation(fields: [requesterId], references: [id])
+  flows                IntakeFlow[]
+  conversations        IntakeConversation[]
+  aiTraces             AiTrace[]
+
+  @@index([requesterId, status])
+  @@index([status, updatedAt])
+}
+
+model IntakeFlow {
+  id          String              @id @default(cuid())
+  requestId   String
+  flowKey     String
+  name        String
+  platform    IntegrationPlatform
+  requestType FlowRequestType
+  sortOrder   Int                 @default(0)
+  values      Json                @default("{}")
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  request     IntakeRequest       @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, flowKey])
+  @@index([requestId, sortOrder])
+}
+
+model LoginRateLimit {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  attempts    Int      @default(0)
+  windowStart DateTime @default(now())
+  blockedUntil DateTime?
+}
+
+enum ConversationMessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum AiTraceStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+  PARTIAL
+}
+
+enum AiSpanStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+  SKIPPED
+}
+
+model IntakeConversation {
+  id        String          @id @default(cuid())
+  requestId String
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  request   IntakeRequest   @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  messages  IntakeMessage[]
+
+  @@index([requestId, updatedAt])
+}
+
+model IntakeMessage {
+  id             String                   @id @default(cuid())
+  conversationId String
+  role           ConversationMessageRole
+  content        String
+  metadata       Json?
+  createdAt      DateTime                 @default(now())
+  conversation   IntakeConversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+model AiTrace {
+  id                 String        @id @default(cuid())
+  correlationId      String
+  requestId          String?
+  userId             String
+  workflowName       String
+  startedAt          DateTime      @default(now())
+  endedAt            DateTime?
+  durationMs         Int?
+  status             AiTraceStatus @default(RUNNING)
+  llmCallCount       Int           @default(0)
+  inputTokens        Int           @default(0)
+  outputTokens       Int           @default(0)
+  cachedInputTokens  Int           @default(0)
+  estimatedCostUsd   Float?
+  estimatedCostCad   Float?
+  errorCategory      String?
+  createdAt          DateTime      @default(now())
+  request            IntakeRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  user               User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  spans              AiSpan[]
+
+  @@index([startedAt])
+  @@index([userId, startedAt])
+  @@index([requestId, startedAt])
+  @@index([status, startedAt])
+  @@index([workflowName, startedAt])
+}
+
+model AiSpan {
+  id                 String       @id @default(cuid())
+  traceId            String
+  parentSpanId       String?
+  name               String
+  operationType      String
+  model              String?
+  promptVersion      String?
+  startedAt          DateTime     @default(now())
+  endedAt            DateTime?
+  durationMs         Int?
+  inputTokens        Int          @default(0)
+  outputTokens       Int          @default(0)
+  cachedInputTokens  Int          @default(0)
+  reasoningTokens    Int          @default(0)
+  estimatedCostUsd   Float?
+  estimatedCostCad   Float?
+  status             AiSpanStatus @default(RUNNING)
+  retryAttempt       Int          @default(0)
+  errorSanitized     String?
+  metadata           Json?
+  trace              AiTrace      @relation(fields: [traceId], references: [id], onDelete: Cascade)
+  parent             AiSpan?      @relation("SpanTree", fields: [parentSpanId], references: [id], onDelete: SetNull)
+  children           AiSpan[]     @relation("SpanTree")
+
+  @@index([traceId, startedAt])
+  @@index([parentSpanId])
+  @@index([name, startedAt])
 }

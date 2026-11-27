@@ -1,0 +1,325 @@
+import type {
+  FlowRequestType,
+  IntegrationPlatform,
+  Prisma,
+} from '../../generated/prisma/client.js'
+import type { PrismaClient } from '../../db/prisma.js'
+import {
+  calculateCompleteness,
+  type CompletenessField,
+} from './completeness.js'
+import { getLatestPublishedTemplate } from './template-service.js'
+import {
+  mergeValues,
+  normalizeIncomingValues,
+  stripIncompatibleFlowValues,
+} from './values.js'
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, unknown>
+  }
+  return {}
+}
+
+function toCompletenessFields(
+  fields: Array<{
+    fieldKey: string
+    scope: 'PROJECT' | 'FLOW'
+    platform: IntegrationPlatform | null
+    requestType: FlowRequestType | null
+    requiredMode: 'MANDATORY' | 'OPTIONAL' | 'CONDITIONAL'
+    condition: unknown
+    systemManaged: boolean
+    dataType: CompletenessField['dataType']
+    allowedValues?: unknown
+  }>,
+): Array<CompletenessField & { allowedValues?: unknown }> {
+  return fields.map((field) => ({
+    fieldKey: field.fieldKey,
+    scope: field.scope,
+    platform: field.platform,
+    requestType: field.requestType,
+    requiredMode: field.requiredMode,
+    condition: field.condition,
+    systemManaged: field.systemManaged,
+    dataType: field.dataType,
+    allowedValues: field.allowedValues,
+  }))
+}
+
+async function nextPublicId(prisma: PrismaClient): Promise<string> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const count = await prisma.intakeRequest.count()
+    const candidate = `OF-REQ-${String(count + 1 + attempt).padStart(5, '0')}`
+    const existing = await prisma.intakeRequest.findUnique({
+      where: { publicId: candidate },
+      select: { id: true },
+    })
+    if (!existing) return candidate
+  }
+  return `OF-REQ-${Date.now().toString().slice(-8)}`
+}
+
+async function nextFlowKey(
+  prisma: PrismaClient,
+  requestId: string,
+  platform: IntegrationPlatform,
+): Promise<string> {
+  const prefix = platform === 'OIC' ? 'INT' : 'FT'
+  const existing = await prisma.intakeFlow.count({
+    where: { requestId, platform },
+  })
+  return `${prefix}-${String(existing + 1).padStart(3, '0')}`
+}
+
+export async function recomputeCompleteness(
+  prisma: PrismaClient,
+  requestId: string,
+) {
+  const request = await prisma.intakeRequest.findUniqueOrThrow({
+    where: { id: requestId },
+    include: {
+      flows: { orderBy: { sortOrder: 'asc' } },
+      template: { include: { fields: true } },
+    },
+  })
+
+  const fields = toCompletenessFields(request.template.fields)
+  const projectValues = asRecord(request.projectValues)
+  const result = calculateCompleteness({
+    fields,
+    projectValues,
+    flows: request.flows.map((flow) => ({
+      platform: flow.platform,
+      requestType: flow.requestType,
+      values: {
+        flowKey: flow.flowKey,
+        flowName: flow.name,
+        platform: flow.platform,
+        flowRequestType: flow.requestType,
+        ...asRecord(flow.values),
+      },
+    })),
+  })
+
+  return prisma.intakeRequest.update({
+    where: { id: requestId },
+    data: { completenessPercent: result.percent },
+    include: {
+      flows: { orderBy: { sortOrder: 'asc' } },
+      requester: {
+        select: { id: true, name: true, email: true, role: true },
+      },
+    },
+  })
+}
+
+export async function createDraftRequest(
+  prisma: PrismaClient,
+  user: { id: string; name: string },
+) {
+  const template = await getLatestPublishedTemplate(prisma)
+  const publicId = await nextPublicId(prisma)
+  const today = new Date().toISOString().slice(0, 10)
+
+  const created = await prisma.intakeRequest.create({
+    data: {
+      publicId,
+      status: 'DRAFT',
+      templateId: template.id,
+      templateVersion: template.version,
+      requesterId: user.id,
+      projectValues: {
+        requestorName: user.name,
+        requestDate: today,
+      },
+      completenessPercent: 0,
+    },
+  })
+
+  return recomputeCompleteness(prisma, created.id)
+}
+
+export async function updateProjectValues(
+  prisma: PrismaClient,
+  requestId: string,
+  patch: Record<string, unknown>,
+) {
+  const request = await prisma.intakeRequest.findUniqueOrThrow({
+    where: { id: requestId },
+    include: { template: { include: { fields: true } } },
+  })
+  const fields = toCompletenessFields(request.template.fields)
+  const { values, errors } = normalizeIncomingValues(fields, patch, {
+    scope: 'PROJECT',
+  })
+  if (errors.length > 0) {
+    throw Object.assign(new Error(errors.join('; ')), { statusCode: 400 })
+  }
+
+  const merged = mergeValues(asRecord(request.projectValues), values)
+  // Preserve system-managed fields
+  merged.requestorName = asRecord(request.projectValues).requestorName
+  merged.requestDate = asRecord(request.projectValues).requestDate
+
+  await prisma.intakeRequest.update({
+    where: { id: requestId },
+    data: {
+      projectValues: merged as Prisma.InputJsonValue,
+      contentRevision: { increment: 1 },
+    },
+  })
+  return recomputeCompleteness(prisma, requestId)
+}
+
+export async function addFlow(
+  prisma: PrismaClient,
+  requestId: string,
+  input: {
+    name: string
+    platform: IntegrationPlatform
+    requestType: FlowRequestType
+  },
+) {
+  const request = await prisma.intakeRequest.findUniqueOrThrow({
+    where: { id: requestId },
+    include: { flows: true },
+  })
+  const flowKey = await nextFlowKey(prisma, requestId, input.platform)
+  const sortOrder = request.flows.length
+
+  await prisma.intakeFlow.create({
+    data: {
+      requestId,
+      flowKey,
+      name: input.name.trim(),
+      platform: input.platform,
+      requestType: input.requestType,
+      sortOrder,
+      values: {
+        acceptanceCriteria: '',
+        notes: '',
+      },
+    },
+  })
+  await prisma.intakeRequest.update({
+    where: { id: requestId },
+    data: { contentRevision: { increment: 1 } },
+  })
+
+  return recomputeCompleteness(prisma, requestId)
+}
+
+export async function updateFlow(
+  prisma: PrismaClient,
+  requestId: string,
+  flowId: string,
+  input: {
+    name?: string
+    platform?: IntegrationPlatform
+    requestType?: FlowRequestType
+    values?: Record<string, unknown>
+    confirmDiscardIncompatible?: boolean
+  },
+) {
+  const request = await prisma.intakeRequest.findUniqueOrThrow({
+    where: { id: requestId },
+    include: {
+      template: { include: { fields: true } },
+      flows: true,
+    },
+  })
+  const flow = request.flows.find((item) => item.id === flowId)
+  if (!flow) {
+    throw Object.assign(new Error('Flow not found'), { statusCode: 404 })
+  }
+
+  const nextPlatform = input.platform ?? flow.platform
+  const nextType = input.requestType ?? flow.requestType
+  const fields = toCompletenessFields(request.template.fields)
+  let nextValues = asRecord(flow.values)
+
+  const platformChanged =
+    input.platform !== undefined && input.platform !== flow.platform
+  const typeChanged =
+    input.requestType !== undefined && input.requestType !== flow.requestType
+
+  if (platformChanged || typeChanged) {
+    const stripped = stripIncompatibleFlowValues(
+      nextValues,
+      fields,
+      nextPlatform,
+      nextType,
+    )
+    const discardedKeys = Object.keys(nextValues).filter(
+      (key) => !(key in stripped),
+    )
+    if (discardedKeys.length > 0 && !input.confirmDiscardIncompatible) {
+      throw Object.assign(
+        new Error(
+          `Changing platform/request type will discard incompatible fields: ${discardedKeys.join(', ')}`,
+        ),
+        {
+          statusCode: 409,
+          code: 'INCOMPATIBLE_FIELD_DISCARD',
+          discardedKeys,
+        },
+      )
+    }
+    nextValues = stripped
+  }
+
+  if (input.values) {
+    const { values, errors } = normalizeIncomingValues(fields, input.values, {
+      scope: 'FLOW',
+      platform: nextPlatform,
+      requestType: nextType,
+    })
+    if (errors.length > 0) {
+      throw Object.assign(new Error(errors.join('; ')), { statusCode: 400 })
+    }
+    nextValues = mergeValues(nextValues, values)
+  }
+
+  // Keep identity fields system-owned on the row, mirrored into values for completeness.
+  nextValues.flowKey = flow.flowKey
+  nextValues.platform = nextPlatform
+  nextValues.flowRequestType = nextType
+  nextValues.flowName = (input.name ?? flow.name).trim()
+
+  await prisma.intakeFlow.update({
+    where: { id: flowId },
+    data: {
+      name: (input.name ?? flow.name).trim(),
+      platform: nextPlatform,
+      requestType: nextType,
+      values: nextValues as Prisma.InputJsonValue,
+    },
+  })
+  await prisma.intakeRequest.update({
+    where: { id: requestId },
+    data: { contentRevision: { increment: 1 } },
+  })
+
+  return recomputeCompleteness(prisma, requestId)
+}
+
+export async function deleteFlow(
+  prisma: PrismaClient,
+  requestId: string,
+  flowId: string,
+) {
+  const flow = await prisma.intakeFlow.findFirst({
+    where: { id: flowId, requestId },
+  })
+  if (!flow) {
+    throw Object.assign(new Error('Flow not found'), { statusCode: 404 })
+  }
+  await prisma.intakeFlow.delete({ where: { id: flowId } })
+  await prisma.intakeRequest.update({
+    where: { id: requestId },
+    data: { contentRevision: { increment: 1 } },
+  })
+  return recomputeCompleteness(prisma, requestId)
+}

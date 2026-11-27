@@ -12,6 +12,17 @@ const testEnv: Env = {
     'postgresql://operateflow:operateflow_dev_password@127.0.0.1:5432/operateflow?schema=public',
   LOG_LEVEL: 'silent',
   CORS_ORIGIN: 'http://127.0.0.1:5173',
+  SESSION_SECRET: 'test-session-secret-operateflow-32chars!!',
+  SESSION_TTL_HOURS: 12,
+  COOKIE_SECURE: false,
+  AUTH_MODE: 'local',
+  OPENAI_API_KEY: '',
+  OPENAI_PRIMARY_MODEL: 'gpt-4o-mini',
+  OPENAI_CLASSIFIER_MODEL: 'gpt-4o-mini',
+  OPENAI_MAX_OUTPUT_TOKENS: 1800,
+  OPENAI_TIMEOUT_MS: 60000,
+  OPENAI_MAX_RETRIES: 1,
+  OPENAI_USD_TO_CAD: 1.39,
 }
 
 describe('health and readiness', () => {

@@ -14,14 +14,21 @@
     "db:migrate": "dotenv -e ../.env -- prisma migrate deploy",
     "db:migrate:dev": "dotenv -e ../.env -- prisma migrate dev",
     "persistence:test": "dotenv -e ../.env -- tsx scripts/persistence-check.ts",
-    "persistence:restart": "dotenv -e ../.env -- tsx scripts/persistence-restart-check.ts"
+    "persistence:restart": "dotenv -e ../.env -- tsx scripts/persistence-restart-check.ts",
+    "seed:dev-users": "dotenv -e ../.env -- tsx scripts/seed-dev-users.ts",
+    "seed:demo-personas": "dotenv -e ../.env -- tsx scripts/seed-demo-personas.ts",
+    "ai:smoke": "dotenv -e ../.env -- tsx scripts/ai-smoke.ts"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.1.0",
+    "@fastify/rate-limit": "^11.3.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
+    "argon2": "^0.45.2",
     "fastify": "^5.6.2",
     "fastify-plugin": "^5.0.1",
+    "openai": "^7.65.0",
     "pg": "^8.16.3",
     "zod": "4.6.7"
   },

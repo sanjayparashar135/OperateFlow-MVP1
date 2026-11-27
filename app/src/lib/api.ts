@@ -1,27 +1,19 @@
-export interface HealthResponse {
-  status: 'ok'
-  service: string
-  version: string
-  requestId: string
-  timestamp: string
-}
-
-export interface ReadyResponse {
-  status: 'ready' | 'not_ready'
-  database: 'up' | 'down'
-  requestId: string
-  timestamp: string
-}
-
 export class ApiError extends Error {
   readonly status: number
   readonly requestId?: string
+  readonly payload?: unknown
 
-  constructor(message: string, status: number, requestId?: string) {
+  constructor(
+    message: string,
+    status: number,
+    requestId?: string,
+    payload?: unknown,
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.requestId = requestId
+    this.payload = payload
   }
 }
 
@@ -33,15 +25,23 @@ function apiBase(): string {
   return ''
 }
 
-async function getJson<T>(path: string): Promise<T> {
+export async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const headers = new Headers(init.headers)
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+  headers.set('Accept', 'application/json')
+
   const response = await fetch(`${apiBase()}${path}`, {
-    headers: {
-      Accept: 'application/json',
-    },
+    ...init,
+    headers,
+    credentials: 'include',
   })
 
   const requestId = response.headers.get('x-request-id') ?? undefined
-
   let body: unknown = null
   try {
     body = await response.json()
@@ -57,16 +57,44 @@ async function getJson<T>(path: string): Promise<T> {
       typeof (body as { message: unknown }).message === 'string'
         ? (body as { message: string }).message
         : `Request failed (${response.status})`
-    throw new ApiError(message, response.status, requestId)
+    throw new ApiError(message, response.status, requestId, body)
   }
 
   return body as T
 }
 
-export function fetchHealth(): Promise<HealthResponse> {
-  return getJson<HealthResponse>('/api/v1/health')
+export type AuthMode = 'local' | 'demo'
+
+export interface AuthUser {
+  id: string
+  email: string
+  name: string
+  role:
+    | 'REQUESTER'
+    | 'SOLUTION_ARCHITECT'
+    | 'PROJECT_MANAGER'
+    | 'ADMINISTRATOR'
+    | 'DEVELOPMENT_LEAD'
+    | 'DEVELOPER'
+  isActive: boolean
+  canAccessObservability: boolean
 }
 
-export function fetchReady(): Promise<ReadyResponse> {
-  return getJson<ReadyResponse>('/api/v1/ready')
+export interface Permissions {
+  canCreateDraft: boolean
+  canEditOwnDraft: boolean
+  canReadOwnDraft: boolean
+  canReadAllDrafts: boolean
+  canManageUsers: boolean
+  canConfigureTemplates: boolean
+  canAccessObservability: boolean
+}
+
+export interface DemoPersona {
+  key: string
+  title: string
+  name: string
+  email: string
+  role: AuthUser['role']
+  description: string
 }

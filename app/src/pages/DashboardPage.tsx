@@ -1,166 +1,154 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Inbox, Server } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader'
 import { EmptyState } from '../components/ui/EmptyState'
 import { Badge } from '../components/ui/Badge'
 import { Panel, PanelHeader } from '../components/ui/Panel'
-import {
-  ApiError,
-  fetchHealth,
-  fetchReady,
-  type HealthResponse,
-  type ReadyResponse,
-} from '../lib/api'
+import { useAuth } from '../context/AuthContext'
+import { apiRequest, ApiError } from '../lib/api'
 
-type LoadState = 'loading' | 'ready' | 'error'
-
-interface SystemStatus {
-  health: HealthResponse | null
-  ready: ReadyResponse | null
-  healthError: string | null
-  readyError: string | null
+interface HealthResponse {
+  status: 'ok'
+  service: string
+  version: string
+  requestId: string
 }
 
-const INITIAL_STATUS: SystemStatus = {
-  health: null,
-  ready: null,
-  healthError: null,
-  readyError: null,
+interface ReadyResponse {
+  status: 'ready' | 'not_ready'
+  database: 'up' | 'down'
+  requestId: string
 }
 
 export function DashboardPage() {
-  const [loadState, setLoadState] = useState<LoadState>('loading')
-  const [status, setStatus] = useState<SystemStatus>(INITIAL_STATUS)
+  const { permissions } = useAuth()
+  const [health, setHealth] = useState<HealthResponse | null>(null)
+  const [ready, setReady] = useState<ReadyResponse | null>(null)
+  const [summary, setSummary] = useState<{
+    draftCount: number
+    averageCompleteness: number
+    recentDrafts: Array<{
+      id: string
+      publicId: string
+      completenessPercent: number
+      projectValues: Record<string, unknown>
+    }>
+  } | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
-
     async function load() {
-      setLoadState('loading')
-      const next: SystemStatus = { ...INITIAL_STATUS }
-
       try {
-        next.health = await fetchHealth()
-      } catch (error) {
-        next.healthError =
-          error instanceof ApiError
-            ? error.message
-            : 'Unable to reach the API health endpoint.'
+        const [healthData, readyData, summaryData] = await Promise.all([
+          apiRequest<HealthResponse>('/api/v1/health'),
+          apiRequest<ReadyResponse>('/api/v1/ready'),
+          apiRequest<{ summary: typeof summary }>('/api/v1/dashboard/summary'),
+        ])
+        if (cancelled) return
+        setHealth(healthData)
+        setReady(readyData)
+        setSummary(summaryData.summary)
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof ApiError ? err.message : 'Dashboard load failed')
+        }
       }
-
-      try {
-        next.ready = await fetchReady()
-      } catch (error) {
-        next.readyError =
-          error instanceof ApiError
-            ? error.message
-            : 'Unable to reach the API readiness endpoint.'
-      }
-
-      if (cancelled) {
-        return
-      }
-
-      setStatus(next)
-      setLoadState(
-        next.healthError && next.readyError ? 'error' : 'ready',
-      )
     }
-
     void load()
     return () => {
       cancelled = true
     }
   }, [])
 
-  const apiOk = status.health?.status === 'ok'
-  const dbOk = status.ready?.status === 'ready' && status.ready.database === 'up'
+  const apiOk = health?.status === 'ok'
+  const dbOk = ready?.status === 'ready'
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-6">
       <PageHeader
         title="Dashboard"
-        description="Delivery overview and system status for OperateFlow coordination work."
+        description="Delivery overview based on data you are authorized to see."
       />
+
+      {error ? (
+        <p className="text-sm text-rose-700" role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Panel>
+          <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+            Visible drafts
+          </p>
+          <p className="mt-2 text-3xl font-semibold text-of-ink">
+            {summary?.draftCount ?? '—'}
+          </p>
+        </Panel>
+        <Panel>
+          <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+            Avg completeness
+          </p>
+          <p className="mt-2 text-3xl font-semibold text-of-ink">
+            {summary ? `${summary.averageCompleteness}%` : '—'}
+          </p>
+        </Panel>
+        <Panel>
+          <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+            System
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Badge tone={apiOk ? 'success' : 'danger'}>
+              API {apiOk ? 'Healthy' : 'Down'}
+            </Badge>
+            <Badge tone={dbOk ? 'success' : 'danger'}>
+              DB {dbOk ? 'Ready' : 'Down'}
+            </Badge>
+          </div>
+        </Panel>
+      </div>
 
       <Panel>
         <PanelHeader
-          title="System status"
-          description="Live health and database readiness from the OperateFlow API."
-        />
-
-        {loadState === 'loading' ? (
-          <p className="m-0 text-sm text-of-ink-muted" role="status">
-            Checking API and database…
-          </p>
-        ) : null}
-
-        {loadState !== 'loading' ? (
-          <dl className="m-0 grid gap-4 sm:grid-cols-2">
-            <div className="rounded-lg border border-of-border bg-of-canvas/60 px-4 py-3">
-              <dt className="flex items-center justify-between gap-2 text-xs font-medium tracking-wide text-of-ink-muted uppercase">
-                API
-                <Badge tone={apiOk ? 'success' : 'danger'}>
-                  {apiOk ? 'Healthy' : 'Unavailable'}
-                </Badge>
-              </dt>
-              <dd className="mt-2 m-0 text-sm text-of-ink-secondary">
-                {apiOk ? (
-                  <>
-                    {status.health?.service} · v{status.health?.version}
-                    {status.health?.requestId ? (
-                      <span className="mt-1 block text-xs text-of-ink-muted">
-                        Request ID: {status.health.requestId}
-                      </span>
-                    ) : null}
-                  </>
-                ) : (
-                  status.healthError
-                )}
-              </dd>
-            </div>
-
-            <div className="rounded-lg border border-of-border bg-of-canvas/60 px-4 py-3">
-              <dt className="flex items-center justify-between gap-2 text-xs font-medium tracking-wide text-of-ink-muted uppercase">
-                Database
-                <Badge tone={dbOk ? 'success' : 'danger'}>
-                  {dbOk ? 'Ready' : 'Not ready'}
-                </Badge>
-              </dt>
-              <dd className="mt-2 m-0 text-sm text-of-ink-secondary">
-                {dbOk ? (
-                  <>
-                    PostgreSQL connectivity confirmed
-                    {status.ready?.requestId ? (
-                      <span className="mt-1 block text-xs text-of-ink-muted">
-                        Request ID: {status.ready.requestId}
-                      </span>
-                    ) : null}
-                  </>
-                ) : (
-                  status.readyError ??
-                  (status.ready
-                    ? 'Database reported not ready.'
-                    : 'Readiness check did not complete.')
-                )}
-              </dd>
-            </div>
-          </dl>
-        ) : null}
-      </Panel>
-
-      <Panel padding="lg" className="!p-0">
-        <EmptyState
-          icon={Inbox}
-          title="No delivery activity yet"
-          description="Requests, intake submissions, and estimates will appear here once those modules are implemented. Metrics are not fabricated for demonstration."
-          action={
-            <div className="inline-flex items-center gap-2 text-xs text-of-ink-muted">
-              <Server className="h-3.5 w-3.5" aria-hidden="true" />
-              Connected to the application foundation
-            </div>
+          title="Recent drafts"
+          description={
+            permissions?.canCreateDraft
+              ? 'Your private intake drafts.'
+              : 'No private draft visibility for this role in Build 2.'
           }
         />
+        {summary && summary.recentDrafts.length > 0 ? (
+          <ul className="space-y-3">
+            {summary.recentDrafts.map((draft) => (
+              <li key={draft.id}>
+                <Link
+                  to={`/requests/${draft.id}`}
+                  className="flex items-center justify-between rounded-lg border border-of-border px-4 py-3 hover:bg-of-canvas"
+                >
+                  <span className="text-sm font-medium text-of-ink">
+                    {draft.publicId} ·{' '}
+                    {String(draft.projectValues.projectName ?? 'Untitled')}
+                  </span>
+                  <Badge tone="primary">{draft.completenessPercent}%</Badge>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <EmptyState
+            icon={Inbox}
+            title="No delivery activity yet"
+            description="Drafts you can access will appear here. Metrics are calculated from the database."
+            action={
+              <div className="inline-flex items-center gap-2 text-xs text-of-ink-muted">
+                <Server className="h-3.5 w-3.5" aria-hidden="true" />
+                Foundation services connected
+              </div>
+            }
+          />
+        )}
       </Panel>
     </div>
   )

@@ -1,34 +1,40 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
+import { RequireAuth } from './components/auth/RequireAuth'
 import { AppShell } from './components/layout/AppShell'
 import { ModuleUnavailable } from './components/layout/ModuleUnavailable'
+import { AuthProvider } from './context/AuthContext'
+import { AdministrationPage } from './pages/AdministrationPage'
 import { DashboardPage } from './pages/DashboardPage'
+import { IntakePage } from './pages/IntakePage'
+import { LoginPage } from './pages/LoginPage'
+import { ObservabilityPage } from './pages/ObservabilityPage'
+import { RequestDetailPage } from './pages/RequestDetailPage'
+import { RequestsPage } from './pages/RequestsPage'
 
 function App() {
   return (
-    <Routes>
-      <Route element={<AppShell />}>
-        <Route index element={<Navigate to="/dashboard" replace />} />
-        <Route path="dashboard" element={<DashboardPage />} />
-        <Route path="intake" element={<ModuleUnavailable path="/intake" />} />
-        <Route
-          path="requests"
-          element={<ModuleUnavailable path="/requests" />}
-        />
-        <Route
-          path="architect"
-          element={<ModuleUnavailable path="/architect" />}
-        />
-        <Route
-          path="observability"
-          element={<ModuleUnavailable path="/observability" />}
-        />
-        <Route
-          path="administration"
-          element={<ModuleUnavailable path="/administration" />}
-        />
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
-      </Route>
-    </Routes>
+    <AuthProvider>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route element={<RequireAuth />}>
+          <Route element={<AppShell />}>
+            <Route index element={<Navigate to="/dashboard" replace />} />
+            <Route path="dashboard" element={<DashboardPage />} />
+            <Route path="intake" element={<IntakePage />} />
+            <Route path="intake/:requestId" element={<IntakePage />} />
+            <Route path="requests" element={<RequestsPage />} />
+            <Route path="requests/:requestId" element={<RequestDetailPage />} />
+            <Route path="administration" element={<AdministrationPage />} />
+            <Route
+              path="architect"
+              element={<ModuleUnavailable path="/architect" />}
+            />
+            <Route path="observability" element={<ObservabilityPage />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Route>
+        </Route>
+      </Routes>
+    </AuthProvider>
   )
 }
 
