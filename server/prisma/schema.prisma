@@ -57,21 +57,37 @@ enum FieldDataType {
 
 enum IntakeRequestStatus {
   DRAFT
+  SUBMITTED
+  ASSESSMENT_IN_PROGRESS
+  PARTIALLY_ESTIMATED
+  ESTIMATION_COMPLETE
+}
+
+enum FlowAssessmentStatus {
+  PENDING_ASSESSMENT
+  ASSESSMENT_IN_PROGRESS
+  ESTIMATED
+}
+
+enum AssessmentRecordStatus {
+  DRAFT
+  FINALIZED
 }
 
 model User {
-  id                      String         @id @default(cuid())
-  email                   String         @unique
-  name                    String
-  passwordHash            String
-  role                    UserRole
-  isActive                Boolean        @default(true)
-  canAccessObservability  Boolean        @default(false)
-  createdAt               DateTime       @default(now())
-  updatedAt               DateTime       @updatedAt
-  sessions                Session[]
-  intakeRequests          IntakeRequest[]
-  aiTraces                AiTrace[]
+  id                     String           @id @default(cuid())
+  email                  String           @unique
+  name                   String
+  passwordHash           String
+  role                   UserRole
+  isActive               Boolean          @default(true)
+  canAccessObservability Boolean          @default(false)
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+  sessions               Session[]
+  intakeRequests         IntakeRequest[]
+  aiTraces               AiTrace[]
+  flowAssessments        FlowAssessment[]
 }
 
 model Session {
@@ -102,75 +118,180 @@ model IntakeTemplate {
 }
 
 model IntakeTemplateField {
-  id               String               @id @default(cuid())
-  templateId       String
-  fieldKey         String
-  scope            FieldScope
-  platform         IntegrationPlatform?
-  requestType      FlowRequestType?
-  groupKey         String
-  label            String
-  description      String               @default("")
-  dataType         FieldDataType
-  allowedValues    Json?
-  requiredMode     RequiredMode
-  condition        Json?
-  displayOrder     Int
-  aiGuidance       String               @default("")
-  exampleText      String               @default("")
-  validationRules  Json?
-  systemManaged    Boolean              @default(false)
-  structurallyEssential Boolean         @default(false)
-  template         IntakeTemplate       @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  id                    String               @id @default(cuid())
+  templateId            String
+  fieldKey              String
+  scope                 FieldScope
+  platform              IntegrationPlatform?
+  requestType           FlowRequestType?
+  groupKey              String
+  label                 String
+  description           String               @default("")
+  dataType              FieldDataType
+  allowedValues         Json?
+  requiredMode          RequiredMode
+  condition             Json?
+  displayOrder          Int
+  aiGuidance            String               @default("")
+  exampleText           String               @default("")
+  validationRules       Json?
+  systemManaged         Boolean              @default(false)
+  structurallyEssential Boolean              @default(false)
+  template              IntakeTemplate       @relation(fields: [templateId], references: [id], onDelete: Cascade)
 
   @@unique([templateId, fieldKey, scope, platform, requestType])
   @@index([templateId, displayOrder])
 }
 
 model IntakeRequest {
-  id                   String              @id @default(cuid())
-  publicId             String              @unique
-  status               IntakeRequestStatus @default(DRAFT)
-  templateId           String
-  templateVersion      Int
-  requesterId          String
-  projectValues        Json                @default("{}")
-  completenessPercent  Int                 @default(0)
-  contentRevision      Int                 @default(0)
-  createdAt            DateTime            @default(now())
-  updatedAt            DateTime            @updatedAt
-  template             IntakeTemplate      @relation(fields: [templateId], references: [id])
-  requester            User                @relation(fields: [requesterId], references: [id])
-  flows                IntakeFlow[]
-  conversations        IntakeConversation[]
-  aiTraces             AiTrace[]
+  id                    String              @id @default(cuid())
+  publicId              String              @unique
+  status                IntakeRequestStatus @default(DRAFT)
+  templateId            String
+  templateVersion       Int
+  requesterId           String
+  projectValues         Json                @default("{}")
+  completenessPercent   Int                 @default(0)
+  contentRevision       Int                 @default(0)
+  submittedAt           DateTime?
+  totalEstimatedHours   Float?
+  estimationCategoryTotals Json?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+  template              IntakeTemplate      @relation(fields: [templateId], references: [id])
+  requester             User                @relation(fields: [requesterId], references: [id])
+  flows                 IntakeFlow[]
+  conversations         IntakeConversation[]
+  aiTraces              AiTrace[]
+  serviceNowRecord      ServiceNowStg?
+  jiraRecords           JiraStg[]
+  assessments           FlowAssessment[]
 
   @@index([requesterId, status])
   @@index([status, updatedAt])
+  @@index([status, submittedAt])
 }
 
 model IntakeFlow {
-  id          String              @id @default(cuid())
-  requestId   String
-  flowKey     String
-  name        String
-  platform    IntegrationPlatform
-  requestType FlowRequestType
-  sortOrder   Int                 @default(0)
-  values      Json                @default("{}")
-  createdAt   DateTime            @default(now())
-  updatedAt   DateTime            @updatedAt
-  request     IntakeRequest       @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  id               String               @id @default(cuid())
+  requestId        String
+  flowKey          String
+  name             String
+  platform         IntegrationPlatform
+  requestType      FlowRequestType
+  sortOrder        Int                  @default(0)
+  values           Json                 @default("{}")
+  assessmentStatus FlowAssessmentStatus @default(PENDING_ASSESSMENT)
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  request          IntakeRequest        @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  jiraRecord       JiraStg?
+  assessment       FlowAssessment?
 
   @@unique([requestId, flowKey])
   @@index([requestId, sortOrder])
+  @@index([assessmentStatus])
+}
+
+/// Simulated ServiceNow staging table (SERVICENOW_STG_TBL).
+model ServiceNowStg {
+  id                  String     @id @default(cuid())
+  snowNumber          String     @unique
+  requestId           String     @unique
+  shortDescription    String
+  detailedDescription String     @db.Text
+  requesterName       String
+  requesterEmail      String
+  projectName         String
+  businessPriority    String
+  status              String     @default("Open")
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+  request             IntakeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  jiraIssues          JiraStg[]
+
+  @@map("SERVICENOW_STG_TBL")
+  @@index([status, createdAt])
+  @@index([projectName])
+}
+
+/// Simulated Jira staging table (JIRA_STG_TBL).
+model JiraStg {
+  id                     String              @id @default(cuid())
+  issueKey               String              @unique
+  requestId              String
+  flowId                 String              @unique
+  serviceNowId           String
+  summary                String
+  requirementDescription String              @db.Text
+  platform               IntegrationPlatform
+  requestType            FlowRequestType
+  acceptanceCriteria     String              @db.Text
+  status                 String              @default("Pending Assessment")
+  estimatedEffortHours   Float?
+  estimationBreakdown    Json?
+  assessmentId           String?             @unique
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+  request                IntakeRequest       @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  flow                   IntakeFlow          @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  serviceNow             ServiceNowStg       @relation(fields: [serviceNowId], references: [id], onDelete: Cascade)
+  assessment             FlowAssessment?     @relation(fields: [assessmentId], references: [id], onDelete: SetNull)
+
+  @@map("JIRA_STG_TBL")
+  @@index([requestId, createdAt])
+  @@index([serviceNowId])
+  @@index([platform, requestType, status])
+  @@index([status, updatedAt])
+}
+
+model FlowAssessment {
+  id                       String                 @id @default(cuid())
+  requestId                String
+  flowId                   String                 @unique
+  architectId              String
+  status                   AssessmentRecordStatus @default(DRAFT)
+  solutionApproach         String                 @default("") @db.Text
+  assessmentNotes          String                 @default("") @db.Text
+  assumptions              String                 @default("") @db.Text
+  dependencies             String                 @default("") @db.Text
+  risksConstraints         String                 @default("") @db.Text
+  discoveryHours           Float?
+  developmentHours         Float?
+  sitHours                 Float?
+  uatHours                 Float?
+  productionHours          Float?
+  totalHours               Float?
+  aiSuggestedDiscovery     Float?
+  aiSuggestedDevelopment   Float?
+  aiSuggestedSit           Float?
+  aiSuggestedUat           Float?
+  aiSuggestedProduction    Float?
+  aiSuggestedTotal         Float?
+  aiRationale              String?                @db.Text
+  aiAssumptions            String?                @db.Text
+  aiLimitations            String?                @db.Text
+  aiUncertainty            String?                @db.Text
+  aiHistoricalRefs         Json?
+  aiGeneratedAt            DateTime?
+  finalizedAt              DateTime?
+  createdAt                DateTime               @default(now())
+  updatedAt                DateTime               @updatedAt
+  request                  IntakeRequest          @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  flow                     IntakeFlow             @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  architect                User                   @relation(fields: [architectId], references: [id])
+  jiraRecord               JiraStg?
+
+  @@index([requestId, status])
+  @@index([architectId, updatedAt])
+  @@index([status, updatedAt])
 }
 
 model LoginRateLimit {
-  id          String   @id @default(cuid())
-  key         String   @unique
-  attempts    Int      @default(0)
-  windowStart DateTime @default(now())
+  id           String    @id @default(cuid())
+  key          String    @unique
+  attempts     Int       @default(0)
+  windowStart  DateTime  @default(now())
   blockedUntil DateTime?
 }
 
@@ -206,38 +327,38 @@ model IntakeConversation {
 }
 
 model IntakeMessage {
-  id             String                   @id @default(cuid())
+  id             String                  @id @default(cuid())
   conversationId String
   role           ConversationMessageRole
   content        String
   metadata       Json?
-  createdAt      DateTime                 @default(now())
-  conversation   IntakeConversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime                @default(now())
+  conversation   IntakeConversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId, createdAt])
 }
 
 model AiTrace {
-  id                 String        @id @default(cuid())
-  correlationId      String
-  requestId          String?
-  userId             String
-  workflowName       String
-  startedAt          DateTime      @default(now())
-  endedAt            DateTime?
-  durationMs         Int?
-  status             AiTraceStatus @default(RUNNING)
-  llmCallCount       Int           @default(0)
-  inputTokens        Int           @default(0)
-  outputTokens       Int           @default(0)
-  cachedInputTokens  Int           @default(0)
-  estimatedCostUsd   Float?
-  estimatedCostCad   Float?
-  errorCategory      String?
-  createdAt          DateTime      @default(now())
-  request            IntakeRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
-  user               User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  spans              AiSpan[]
+  id                String         @id @default(cuid())
+  correlationId     String
+  requestId         String?
+  userId            String
+  workflowName      String
+  startedAt         DateTime       @default(now())
+  endedAt           DateTime?
+  durationMs        Int?
+  status            AiTraceStatus  @default(RUNNING)
+  llmCallCount      Int            @default(0)
+  inputTokens       Int            @default(0)
+  outputTokens      Int            @default(0)
+  cachedInputTokens Int            @default(0)
+  estimatedCostUsd  Float?
+  estimatedCostCad  Float?
+  errorCategory     String?
+  createdAt         DateTime       @default(now())
+  request           IntakeRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  spans             AiSpan[]
 
   @@index([startedAt])
   @@index([userId, startedAt])
@@ -247,29 +368,29 @@ model AiTrace {
 }
 
 model AiSpan {
-  id                 String       @id @default(cuid())
-  traceId            String
-  parentSpanId       String?
-  name               String
-  operationType      String
-  model              String?
-  promptVersion      String?
-  startedAt          DateTime     @default(now())
-  endedAt            DateTime?
-  durationMs         Int?
-  inputTokens        Int          @default(0)
-  outputTokens       Int          @default(0)
-  cachedInputTokens  Int          @default(0)
-  reasoningTokens    Int          @default(0)
-  estimatedCostUsd   Float?
-  estimatedCostCad   Float?
-  status             AiSpanStatus @default(RUNNING)
-  retryAttempt       Int          @default(0)
-  errorSanitized     String?
-  metadata           Json?
-  trace              AiTrace      @relation(fields: [traceId], references: [id], onDelete: Cascade)
-  parent             AiSpan?      @relation("SpanTree", fields: [parentSpanId], references: [id], onDelete: SetNull)
-  children           AiSpan[]     @relation("SpanTree")
+  id                String       @id @default(cuid())
+  traceId           String
+  parentSpanId      String?
+  name              String
+  operationType     String
+  model             String?
+  promptVersion     String?
+  startedAt         DateTime     @default(now())
+  endedAt           DateTime?
+  durationMs        Int?
+  inputTokens       Int          @default(0)
+  outputTokens      Int          @default(0)
+  cachedInputTokens Int          @default(0)
+  reasoningTokens   Int          @default(0)
+  estimatedCostUsd  Float?
+  estimatedCostCad  Float?
+  status            AiSpanStatus @default(RUNNING)
+  retryAttempt      Int          @default(0)
+  errorSanitized    String?
+  metadata          Json?
+  trace             AiTrace      @relation(fields: [traceId], references: [id], onDelete: Cascade)
+  parent            AiSpan?      @relation("SpanTree", fields: [parentSpanId], references: [id], onDelete: SetNull)
+  children          AiSpan[]     @relation("SpanTree")
 
   @@index([traceId, startedAt])
   @@index([parentSpanId])

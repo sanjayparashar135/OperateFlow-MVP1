@@ -39,9 +39,9 @@ function cookieFrom(response: { headers: Record<string, unknown> }): string {
 describe('auth and draft ownership', () => {
   let app: FastifyInstance
   const prisma = createPrismaClient(testEnv.DATABASE_URL)
-  const suffix = Date.now().toString(36)
+  const suffix = `auth${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 
-  const clientIp = `203.0.113.${(Date.now() % 200) + 1}`
+  const clientIp = `203.0.113.${(Date.now() % 100) + 1}`
 
   beforeAll(async () => {
     await prisma.loginRateLimit.deleteMany({

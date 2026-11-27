@@ -85,6 +85,9 @@ export interface Permissions {
   canEditOwnDraft: boolean
   canReadOwnDraft: boolean
   canReadAllDrafts: boolean
+  canSubmitOwnRequest: boolean
+  canReadSubmitted: boolean
+  canAssessRequests: boolean
   canManageUsers: boolean
   canConfigureTemplates: boolean
   canAccessObservability: boolean

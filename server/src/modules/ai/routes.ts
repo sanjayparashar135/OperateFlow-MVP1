@@ -3,7 +3,10 @@ import { z } from 'zod'
 import type { Env } from '../../config/env.js'
 import { isOpenAiConfigured } from '../../config/env.js'
 import type { PrismaClient } from '../../db/prisma.js'
-import { canReadDraft, canWriteDraft } from '../auth/permissions.js'
+import {
+  canReadRequest,
+  canWriteDraft,
+} from '../auth/permissions.js'
 import {
   getOrCreateConversation,
   listMessages,
@@ -40,7 +43,7 @@ export const aiRoutes: FastifyPluginAsync<AiRoutesOptions> = async (
       const intake = await options.prisma.intakeRequest.findUnique({
         where: { id: params.id },
       })
-      if (!intake || !canReadDraft(request.user!, intake.requesterId)) {
+      if (!intake || !canReadRequest(request.user!, intake)) {
         return reply.status(404).send({
           error: 'not_found',
           message: 'Request not found',
@@ -60,6 +63,7 @@ export const aiRoutes: FastifyPluginAsync<AiRoutesOptions> = async (
           messages,
         },
         aiConfigured: isOpenAiConfigured(options.env),
+        readOnly: intake.status !== 'DRAFT',
         requestId: request.requestId,
       }
     },
@@ -79,7 +83,11 @@ export const aiRoutes: FastifyPluginAsync<AiRoutesOptions> = async (
       const intake = await options.prisma.intakeRequest.findUnique({
         where: { id: params.id },
       })
-      if (!intake || !canWriteDraft(request.user!, intake.requesterId)) {
+      if (
+        !intake ||
+        intake.status !== 'DRAFT' ||
+        !canWriteDraft(request.user!, intake.requesterId)
+      ) {
         return reply.status(404).send({
           error: 'not_found',
           message: 'Request not found',

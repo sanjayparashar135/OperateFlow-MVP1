@@ -7,6 +7,10 @@ import { Badge } from '../components/ui/Badge'
 import { Panel, PanelHeader } from '../components/ui/Panel'
 import { useAuth } from '../context/AuthContext'
 import { apiRequest, ApiError } from '../lib/api'
+import {
+  projectStatusLabel,
+  projectStatusTone,
+} from '../lib/status'
 
 interface HealthResponse {
   status: 'ok'
@@ -21,20 +25,40 @@ interface ReadyResponse {
   requestId: string
 }
 
+interface Summary {
+  draftCount: number
+  submittedCount: number
+  pendingAssessmentCount: number
+  partiallyEstimatedCount: number
+  estimationCompleteCount: number
+  averageCompleteness: number
+  totalEstimatedHours: number
+  roleView: string
+  recentRequests: Array<{
+    id: string
+    publicId: string
+    status: string
+    completenessPercent: number
+    totalEstimatedHours?: number | null
+    projectName?: string | null
+    serviceNowNumber?: string | null
+    jiraIssueKeys: string[]
+    updatedAt: string
+  }>
+  recentDrafts: Array<{
+    id: string
+    publicId: string
+    status: string
+    completenessPercent: number
+    projectName?: string | null
+  }>
+}
+
 export function DashboardPage() {
   const { permissions } = useAuth()
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [ready, setReady] = useState<ReadyResponse | null>(null)
-  const [summary, setSummary] = useState<{
-    draftCount: number
-    averageCompleteness: number
-    recentDrafts: Array<{
-      id: string
-      publicId: string
-      completenessPercent: number
-      projectValues: Record<string, unknown>
-    }>
-  } | null>(null)
+  const [summary, setSummary] = useState<Summary | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -44,7 +68,7 @@ export function DashboardPage() {
         const [healthData, readyData, summaryData] = await Promise.all([
           apiRequest<HealthResponse>('/api/v1/health'),
           apiRequest<ReadyResponse>('/api/v1/ready'),
-          apiRequest<{ summary: typeof summary }>('/api/v1/dashboard/summary'),
+          apiRequest<{ summary: Summary }>('/api/v1/dashboard/summary'),
         ])
         if (cancelled) return
         setHealth(healthData)
@@ -64,12 +88,13 @@ export function DashboardPage() {
 
   const apiOk = health?.status === 'ok'
   const dbOk = ready?.status === 'ready'
+  const recent = summary?.recentRequests ?? []
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-6">
       <PageHeader
         title="Dashboard"
-        description="Delivery overview based on data you are authorized to see."
+        description="Delivery overview based on database-backed requests you are authorized to see."
       />
 
       {error ? (
@@ -78,23 +103,62 @@ export function DashboardPage() {
         </p>
       ) : null}
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Panel>
-          <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
-            Visible drafts
-          </p>
-          <p className="mt-2 text-3xl font-semibold text-of-ink">
-            {summary?.draftCount ?? '—'}
-          </p>
-        </Panel>
-        <Panel>
-          <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
-            Avg completeness
-          </p>
-          <p className="mt-2 text-3xl font-semibold text-of-ink">
-            {summary ? `${summary.averageCompleteness}%` : '—'}
-          </p>
-        </Panel>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {permissions?.canCreateDraft ? (
+          <>
+            <Panel>
+              <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                Drafts
+              </p>
+              <p className="mt-2 text-3xl font-semibold text-of-ink">
+                {summary?.draftCount ?? '—'}
+              </p>
+            </Panel>
+            <Panel>
+              <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                Submitted
+              </p>
+              <p className="mt-2 text-3xl font-semibold text-of-ink">
+                {summary?.submittedCount ?? '—'}
+              </p>
+            </Panel>
+            <Panel>
+              <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                Avg draft completeness
+              </p>
+              <p className="mt-2 text-3xl font-semibold text-of-ink">
+                {summary ? `${summary.averageCompleteness}%` : '—'}
+              </p>
+            </Panel>
+          </>
+        ) : (
+          <>
+            <Panel>
+              <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                Submitted
+              </p>
+              <p className="mt-2 text-3xl font-semibold text-of-ink">
+                {summary?.submittedCount ?? '—'}
+              </p>
+            </Panel>
+            <Panel>
+              <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                Pending assessment
+              </p>
+              <p className="mt-2 text-3xl font-semibold text-of-ink">
+                {summary?.pendingAssessmentCount ?? '—'}
+              </p>
+            </Panel>
+            <Panel>
+              <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                Estimation complete
+              </p>
+              <p className="mt-2 text-3xl font-semibold text-of-ink">
+                {summary?.estimationCompleteCount ?? '—'}
+              </p>
+            </Panel>
+          </>
+        )}
         <Panel>
           <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
             System
@@ -107,31 +171,48 @@ export function DashboardPage() {
               DB {dbOk ? 'Ready' : 'Down'}
             </Badge>
           </div>
+          {summary && summary.totalEstimatedHours > 0 ? (
+            <p className="mt-3 text-sm text-of-ink-secondary">
+              {summary.totalEstimatedHours}h total estimated effort
+            </p>
+          ) : null}
         </Panel>
       </div>
 
       <Panel>
         <PanelHeader
-          title="Recent drafts"
-          description={
-            permissions?.canCreateDraft
-              ? 'Your private intake drafts.'
-              : 'No private draft visibility for this role in Build 2.'
-          }
+          title="Recent requests"
+          description="Live records from PostgreSQL for your persona."
         />
-        {summary && summary.recentDrafts.length > 0 ? (
+        {recent.length > 0 ? (
           <ul className="space-y-3">
-            {summary.recentDrafts.map((draft) => (
-              <li key={draft.id}>
+            {recent.map((item) => (
+              <li key={item.id}>
                 <Link
-                  to={`/requests/${draft.id}`}
-                  className="flex items-center justify-between rounded-lg border border-of-border px-4 py-3 hover:bg-of-canvas"
+                  to={`/requests/${item.id}`}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-of-border px-4 py-3 hover:bg-of-canvas"
                 >
-                  <span className="text-sm font-medium text-of-ink">
-                    {draft.publicId} ·{' '}
-                    {String(draft.projectValues.projectName ?? 'Untitled')}
-                  </span>
-                  <Badge tone="primary">{draft.completenessPercent}%</Badge>
+                  <div>
+                    <p className="text-sm font-medium text-of-ink">
+                      {item.publicId} · {item.projectName ?? 'Untitled'}
+                    </p>
+                    <p className="mt-1 text-xs text-of-ink-muted">
+                      {item.serviceNowNumber
+                        ? `${item.serviceNowNumber} · `
+                        : ''}
+                      {item.jiraIssueKeys.join(', ') || 'No external IDs yet'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge tone={projectStatusTone(item.status)}>
+                      {projectStatusLabel(item.status)}
+                    </Badge>
+                    {item.status === 'DRAFT' ? (
+                      <Badge tone="primary">{item.completenessPercent}%</Badge>
+                    ) : item.totalEstimatedHours != null ? (
+                      <Badge tone="success">{item.totalEstimatedHours}h</Badge>
+                    ) : null}
+                  </div>
                 </Link>
               </li>
             ))}
@@ -140,7 +221,7 @@ export function DashboardPage() {
           <EmptyState
             icon={Inbox}
             title="No delivery activity yet"
-            description="Drafts you can access will appear here. Metrics are calculated from the database."
+            description="Requests you can access will appear here. Metrics are calculated from the database."
             action={
               <div className="inline-flex items-center gap-2 text-xs text-of-ink-muted">
                 <Server className="h-3.5 w-3.5" aria-hidden="true" />

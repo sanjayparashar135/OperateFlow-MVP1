@@ -1,9 +1,10 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { RequireAuth } from './components/auth/RequireAuth'
 import { AppShell } from './components/layout/AppShell'
-import { ModuleUnavailable } from './components/layout/ModuleUnavailable'
 import { AuthProvider } from './context/AuthContext'
 import { AdministrationPage } from './pages/AdministrationPage'
+import { ArchitectRequestPage } from './pages/ArchitectRequestPage'
+import { ArchitectWorkbenchPage } from './pages/ArchitectWorkbenchPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { IntakePage } from './pages/IntakePage'
 import { LoginPage } from './pages/LoginPage'
@@ -24,11 +25,12 @@ function App() {
             <Route path="intake/:requestId" element={<IntakePage />} />
             <Route path="requests" element={<RequestsPage />} />
             <Route path="requests/:requestId" element={<RequestDetailPage />} />
-            <Route path="administration" element={<AdministrationPage />} />
+            <Route path="architect" element={<ArchitectWorkbenchPage />} />
             <Route
-              path="architect"
-              element={<ModuleUnavailable path="/architect" />}
+              path="architect/:requestId"
+              element={<ArchitectRequestPage />}
             />
+            <Route path="administration" element={<AdministrationPage />} />
             <Route path="observability" element={<ObservabilityPage />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Route>

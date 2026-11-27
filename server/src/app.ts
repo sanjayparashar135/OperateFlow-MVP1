@@ -6,10 +6,12 @@ import { parseCorsOrigins } from './config/env.js'
 import { createPrismaClient, type PrismaClient } from './db/prisma.js'
 import { adminRoutes } from './modules/admin/routes.js'
 import { aiRoutes } from './modules/ai/routes.js'
+import { architectRoutes } from './modules/architect/routes.js'
 import { authRoutes } from './modules/auth/routes.js'
 import { loginRateLimitPlugin } from './modules/auth/login-rate-limit.js'
 import { healthRoutes } from './modules/health/routes.js'
 import { intakeRoutes } from './modules/intake/routes.js'
+import { integrationRoutes } from './modules/integrations/routes.js'
 import { observabilityRoutes } from './modules/observability/routes.js'
 import { authPlugin } from './plugins/auth.js'
 import { csrfOriginPlugin } from './plugins/csrf-origin.js'
@@ -73,11 +75,13 @@ export async function buildApp(options: BuildAppOptions) {
 
   await app.register(healthRoutes, {
     prisma,
-    serviceVersion: '0.3.0',
+    serviceVersion: '0.4.0',
   })
   await app.register(authRoutes, { prisma, env: options.env })
   await app.register(intakeRoutes, { prisma })
   await app.register(aiRoutes, { prisma, env: options.env })
+  await app.register(architectRoutes, { prisma, env: options.env })
+  await app.register(integrationRoutes, { prisma })
   await app.register(observabilityRoutes, { prisma, env: options.env })
   await app.register(adminRoutes, { prisma })
 

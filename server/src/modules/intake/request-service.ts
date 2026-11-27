@@ -49,16 +49,27 @@ function toCompletenessFields(
 }
 
 async function nextPublicId(prisma: PrismaClient): Promise<string> {
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const count = await prisma.intakeRequest.count()
-    const candidate = `OF-REQ-${String(count + 1 + attempt).padStart(5, '0')}`
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const latest = await prisma.intakeRequest.findFirst({
+      orderBy: { createdAt: 'desc' },
+      select: { publicId: true },
+    })
+    let next = 1
+    if (latest?.publicId) {
+      const match = /^OF-REQ-(\d+)$/.exec(latest.publicId)
+      if (match) next = Number(match[1]) + 1 + attempt
+      else next = (await prisma.intakeRequest.count()) + 1 + attempt
+    } else {
+      next = (await prisma.intakeRequest.count()) + 1 + attempt
+    }
+    const candidate = `OF-REQ-${String(next).padStart(5, '0')}`
     const existing = await prisma.intakeRequest.findUnique({
       where: { publicId: candidate },
       select: { id: true },
     })
     if (!existing) return candidate
   }
-  return `OF-REQ-${Date.now().toString().slice(-8)}`
+  return `OF-REQ-${Date.now().toString().slice(-8)}${Math.floor(Math.random() * 90 + 10)}`
 }
 
 async function nextFlowKey(

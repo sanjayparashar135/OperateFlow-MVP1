@@ -19,6 +19,7 @@ interface RequestPayload {
   request: {
     id: string
     publicId: string
+    status?: string
     completenessPercent: number
     contentRevision?: number
     projectValues: Record<string, unknown>
@@ -26,6 +27,7 @@ interface RequestPayload {
     template: { fields: TemplateField[]; version: number }
   }
   completeness: { missing: unknown[] }
+  readOnly?: boolean
 }
 
 export function IntakePage() {
@@ -45,26 +47,33 @@ export function IntakePage() {
     null,
   )
 
-  const load = useCallback(async (id: string) => {
-    setLoading(true)
-    setError(null)
-    try {
-      const payload = await apiRequest<RequestPayload>(
-        `/api/v1/requests/${id}`,
-      )
-      setData(payload)
-      const conversation = await apiRequest<{
-        conversation: { messages: ChatMessage[] }
-        aiConfigured: boolean
-      }>(`/api/v1/requests/${id}/conversation`)
-      setMessages(conversation.conversation.messages)
-      setAiConfigured(conversation.aiConfigured)
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load draft')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  const load = useCallback(
+    async (id: string) => {
+      setLoading(true)
+      setError(null)
+      try {
+        const payload = await apiRequest<RequestPayload>(
+          `/api/v1/requests/${id}`,
+        )
+        if (payload.readOnly || payload.request.status !== 'DRAFT') {
+          navigate(`/requests/${id}`, { replace: true })
+          return
+        }
+        setData(payload)
+        const conversation = await apiRequest<{
+          conversation: { messages: ChatMessage[] }
+          aiConfigured: boolean
+        }>(`/api/v1/requests/${id}/conversation`)
+        setMessages(conversation.conversation.messages)
+        setAiConfigured(conversation.aiConfigured)
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : 'Failed to load draft')
+      } finally {
+        setLoading(false)
+      }
+    },
+    [navigate],
+  )
 
   useEffect(() => {
     if (!permissions?.canCreateDraft) {
@@ -92,7 +101,7 @@ export function IntakePage() {
     }
 
     void bootstrap()
-  }, [requestId, permissions, load, navigate])
+  }, [requestId, permissions?.canCreateDraft, load, navigate])
 
   async function sendMessage(content: string) {
     if (!data) return
@@ -219,7 +228,7 @@ export function IntakePage() {
           Open request review
         </Link>
         <PrimaryButton onClick={() => navigate(`/requests/${request.id}`)}>
-          Review draft
+          Review & submit
         </PrimaryButton>
       </div>
 

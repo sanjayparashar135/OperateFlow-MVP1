@@ -1,7 +1,13 @@
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import type { PrismaClient } from '../../db/prisma.js'
-import { canReadDraft, canWriteDraft } from '../auth/permissions.js'
+import type { Prisma } from '../../generated/prisma/client.js'
+import {
+  canReadRequest,
+  canSubmitRequest,
+  canWriteDraft,
+  permissionsFor,
+} from '../auth/permissions.js'
 import { calculateCompleteness } from './completeness.js'
 import {
   addFlow,
@@ -15,6 +21,11 @@ import {
   getLatestPublishedTemplate,
   getTemplateByVersion,
 } from './template-service.js'
+import {
+  serializeSubmissionError,
+  submitRequest,
+} from '../submission/submission-service.js'
+import { ESTIMATION_CATEGORIES } from '../estimation/categories.js'
 
 interface IntakeRoutesOptions {
   prisma: PrismaClient
@@ -25,6 +36,46 @@ function asRecord(value: unknown): Record<string, unknown> {
     return value as Record<string, unknown>
   }
   return {}
+}
+
+function requestListWhere(
+  user: {
+    id: string
+    role: string
+  },
+): Prisma.IntakeRequestWhereInput {
+  const perms = permissionsFor(user as never)
+  if (perms.canReadOwnDraft && !perms.canReadSubmitted) {
+    return { requesterId: user.id }
+  }
+  if (perms.canReadSubmitted && perms.canReadOwnDraft) {
+    return { requesterId: user.id }
+  }
+  if (perms.canReadSubmitted) {
+    return { status: { not: 'DRAFT' } }
+  }
+  return { id: '__none__' }
+}
+
+async function loadRequestDetail(prisma: PrismaClient, id: string) {
+  return prisma.intakeRequest.findUnique({
+    where: { id },
+    include: {
+      flows: {
+        orderBy: { sortOrder: 'asc' },
+        include: {
+          jiraRecord: true,
+          assessment: true,
+        },
+      },
+      template: {
+        include: { fields: { orderBy: { displayOrder: 'asc' } } },
+      },
+      requester: { select: { id: true, name: true, email: true, role: true } },
+      serviceNowRecord: true,
+      jiraRecords: { orderBy: { createdAt: 'asc' } },
+    },
+  })
 }
 
 export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
@@ -70,24 +121,36 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
         .object({
           q: z.string().optional(),
           platform: z.enum(['OIC', 'OMFT']).optional(),
+          status: z.string().optional(),
         })
         .parse(request.query)
 
       const user = request.user!
-      const where = canReadDraft(user, user.id)
-        ? { requesterId: user.id, status: 'DRAFT' as const }
-        : { id: '__none__' }
+      const where = requestListWhere(user)
 
       const requests = await options.prisma.intakeRequest.findMany({
         where,
         include: {
           flows: { orderBy: { sortOrder: 'asc' } },
           requester: { select: { id: true, name: true, email: true } },
+          serviceNowRecord: { select: { id: true, snowNumber: true, status: true } },
+          jiraRecords: {
+            select: {
+              id: true,
+              issueKey: true,
+              status: true,
+              platform: true,
+              requestType: true,
+              estimatedEffortHours: true,
+            },
+            orderBy: { createdAt: 'asc' },
+          },
         },
         orderBy: { updatedAt: 'desc' },
       })
 
       const filtered = requests.filter((item) => {
+        if (query.status && item.status !== query.status) return false
         if (query.platform) {
           if (!item.flows.some((flow) => flow.platform === query.platform)) {
             return false
@@ -98,9 +161,15 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
           const projectName = String(
             asRecord(item.projectValues).projectName ?? '',
           ).toLowerCase()
+          const snow = item.serviceNowRecord?.snowNumber.toLowerCase() ?? ''
+          const jira = item.jiraRecords
+            .map((j) => j.issueKey.toLowerCase())
+            .join(' ')
           return (
             item.publicId.toLowerCase().includes(needle) ||
             projectName.includes(needle) ||
+            snow.includes(needle) ||
+            jira.includes(needle) ||
             item.flows.some((flow) => flow.name.toLowerCase().includes(needle))
           )
         }
@@ -129,15 +198,8 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
     { preHandler: [app.authenticate] },
     async (request, reply) => {
       const params = z.object({ id: z.string().min(1) }).parse(request.params)
-      const item = await options.prisma.intakeRequest.findUnique({
-        where: { id: params.id },
-        include: {
-          flows: { orderBy: { sortOrder: 'asc' } },
-          template: { include: { fields: { orderBy: { displayOrder: 'asc' } } } },
-          requester: { select: { id: true, name: true, email: true } },
-        },
-      })
-      if (!item || !canReadDraft(request.user!, item.requesterId)) {
+      const item = await loadRequestDetail(options.prisma, params.id)
+      if (!item || !canReadRequest(request.user!, item)) {
         return reply.status(404).send({
           error: 'not_found',
           message: 'Request not found',
@@ -173,7 +235,61 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
       return {
         request: item,
         completeness,
+        estimationCategories: ESTIMATION_CATEGORIES,
+        readOnly: item.status !== 'DRAFT',
         requestId: request.requestId,
+      }
+    },
+  )
+
+  app.post(
+    '/api/v1/requests/:id/submit',
+    { preHandler: [app.authenticate] },
+    async (request, reply) => {
+      const params = z.object({ id: z.string().min(1) }).parse(request.params)
+      const body = z
+        .object({
+          confirm: z.literal(true),
+        })
+        .parse(request.body)
+
+      const existing = await options.prisma.intakeRequest.findUnique({
+        where: { id: params.id },
+      })
+      if (!existing || !canSubmitRequest(request.user!, existing)) {
+        if (existing && existing.requesterId === request.user!.id) {
+          return reply.status(409).send({
+            error: 'already_submitted',
+            message: 'Request has already been submitted',
+            requestId: request.requestId,
+          })
+        }
+        return reply.status(404).send({
+          error: 'not_found',
+          message: 'Request not found',
+          requestId: request.requestId,
+        })
+      }
+
+      try {
+        const result = await submitRequest(options.prisma, {
+          requestId: params.id,
+          requesterId: request.user!.id,
+          confirm: body.confirm,
+        })
+        return {
+          request: result.request,
+          serviceNow: result.serviceNow,
+          jiraRecords: result.jiraRecords,
+          submittedAt: result.submittedAt,
+          requestId: request.requestId,
+        }
+      } catch (error) {
+        const serialized = serializeSubmissionError(error)
+        return reply.status(serialized.statusCode).send({
+          ...serialized.body,
+          requestId: request.requestId,
+        })
       }
     },
   )
@@ -192,7 +308,11 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
       const existing = await options.prisma.intakeRequest.findUnique({
         where: { id: params.id },
       })
-      if (!existing || !canWriteDraft(request.user!, existing.requesterId)) {
+      if (
+        !existing ||
+        existing.status !== 'DRAFT' ||
+        !canWriteDraft(request.user!, existing.requesterId)
+      ) {
         return reply.status(404).send({
           error: 'not_found',
           message: 'Request not found',
@@ -228,7 +348,11 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
       const existing = await options.prisma.intakeRequest.findUnique({
         where: { id: params.id },
       })
-      if (!existing || !canWriteDraft(request.user!, existing.requesterId)) {
+      if (
+        !existing ||
+        existing.status !== 'DRAFT' ||
+        !canWriteDraft(request.user!, existing.requesterId)
+      ) {
         return reply.status(404).send({
           error: 'not_found',
           message: 'Request not found',
@@ -261,7 +385,11 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
       const existing = await options.prisma.intakeRequest.findUnique({
         where: { id: params.id },
       })
-      if (!existing || !canWriteDraft(request.user!, existing.requesterId)) {
+      if (
+        !existing ||
+        existing.status !== 'DRAFT' ||
+        !canWriteDraft(request.user!, existing.requesterId)
+      ) {
         return reply.status(404).send({
           error: 'not_found',
           message: 'Request not found',
@@ -294,7 +422,11 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
       const existing = await options.prisma.intakeRequest.findUnique({
         where: { id: params.id },
       })
-      if (!existing || !canWriteDraft(request.user!, existing.requesterId)) {
+      if (
+        !existing ||
+        existing.status !== 'DRAFT' ||
+        !canWriteDraft(request.user!, existing.requesterId)
+      ) {
         return reply.status(404).send({
           error: 'not_found',
           message: 'Request not found',
@@ -341,7 +473,11 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
       const existing = await options.prisma.intakeRequest.findUnique({
         where: { id: params.id },
       })
-      if (!existing || !canWriteDraft(request.user!, existing.requesterId)) {
+      if (
+        !existing ||
+        existing.status !== 'DRAFT' ||
+        !canWriteDraft(request.user!, existing.requesterId)
+      ) {
         return reply.status(404).send({
           error: 'not_found',
           message: 'Request not found',
@@ -363,26 +499,55 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
     { preHandler: [app.authenticate] },
     async (request) => {
       const user = request.user!
-      const where = canReadDraft(user, user.id)
-        ? { requesterId: user.id, status: 'DRAFT' as const }
-        : { id: '__none__' }
+      const perms = permissionsFor(user)
+      const where = requestListWhere(user)
 
-      const drafts = await options.prisma.intakeRequest.findMany({
+      const requests = await options.prisma.intakeRequest.findMany({
         where,
-        select: {
-          id: true,
-          completenessPercent: true,
-          updatedAt: true,
-          publicId: true,
-          projectValues: true,
+        include: {
+          flows: { select: { assessmentStatus: true, platform: true } },
+          serviceNowRecord: { select: { snowNumber: true } },
+          jiraRecords: {
+            select: { issueKey: true, estimatedEffortHours: true },
+          },
         },
         orderBy: { updatedAt: 'desc' },
-        take: 10,
+        take: 50,
       })
+
+      const drafts = requests.filter((r) => r.status === 'DRAFT')
+      const submitted = requests.filter((r) => r.status !== 'DRAFT')
+      const pendingAssessment = submitted.filter(
+        (r) =>
+          r.status === 'SUBMITTED' || r.status === 'ASSESSMENT_IN_PROGRESS',
+      )
+      const partiallyEstimated = submitted.filter(
+        (r) => r.status === 'PARTIALLY_ESTIMATED',
+      )
+      const estimationComplete = submitted.filter(
+        (r) => r.status === 'ESTIMATION_COMPLETE',
+      )
+
+      const recent = requests.slice(0, 10).map((item) => ({
+        id: item.id,
+        publicId: item.publicId,
+        status: item.status,
+        completenessPercent: item.completenessPercent,
+        totalEstimatedHours: item.totalEstimatedHours,
+        projectName: asRecord(item.projectValues).projectName ?? null,
+        serviceNowNumber: item.serviceNowRecord?.snowNumber ?? null,
+        jiraIssueKeys: item.jiraRecords.map((j) => j.issueKey),
+        updatedAt: item.updatedAt,
+        submittedAt: item.submittedAt,
+      }))
 
       return {
         summary: {
           draftCount: drafts.length,
+          submittedCount: submitted.length,
+          pendingAssessmentCount: pendingAssessment.length,
+          partiallyEstimatedCount: partiallyEstimated.length,
+          estimationCompleteCount: estimationComplete.length,
           averageCompleteness:
             drafts.length === 0
               ? 0
@@ -392,7 +557,18 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
                     0,
                   ) / drafts.length,
                 ),
-          recentDrafts: drafts,
+          totalEstimatedHours: submitted.reduce(
+            (sum, item) => sum + (item.totalEstimatedHours ?? 0),
+            0,
+          ),
+          recentRequests: recent,
+          // Backward-compatible alias used by existing dashboard UI.
+          recentDrafts: recent.filter((item) => item.status === 'DRAFT'),
+          roleView: perms.canAssessRequests
+            ? 'architect'
+            : perms.canCreateDraft
+              ? 'requester'
+              : 'delivery',
         },
         requestId: request.requestId,
       }

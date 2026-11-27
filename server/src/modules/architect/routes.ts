@@ -1,0 +1,354 @@
+import type { FastifyPluginAsync } from 'fastify'
+import { z } from 'zod'
+import type { Env } from '../../config/env.js'
+import type { PrismaClient } from '../../db/prisma.js'
+import {
+  applyAiSuggestionToDraft,
+  finalizeAssessment,
+  getOrCreateAssessmentDraft,
+  listAssessmentQueue,
+  saveAssessmentDraft,
+} from '../estimation/assessment-service.js'
+import {
+  generateAiEstimate,
+  previewHistoricalEligibility,
+} from '../estimation/estimation-service.js'
+import { ESTIMATION_CATEGORIES } from '../estimation/categories.js'
+import { OpenAiNotConfiguredError } from '../ai/openai-client.js'
+
+interface ArchitectRoutesOptions {
+  prisma: PrismaClient
+  env: Env
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, unknown>
+  }
+  return {}
+}
+
+export const architectRoutes: FastifyPluginAsync<
+  ArchitectRoutesOptions
+> = async (app, options) => {
+  const requireAssess = app.requirePermission(
+    (permissions) => permissions.canAssessRequests,
+  )
+
+  app.get(
+    '/api/v1/architect/queue',
+    { preHandler: [requireAssess] },
+    async (request) => {
+      const query = z
+        .object({
+          q: z.string().optional(),
+          platform: z.enum(['OIC', 'OMFT']).optional(),
+          requestType: z.enum(['NEW', 'ENHANCEMENT']).optional(),
+          status: z.string().optional(),
+        })
+        .parse(request.query)
+
+      const queue = await listAssessmentQueue(options.prisma, query)
+      return {
+        queue: queue.map((item) => ({
+          id: item.id,
+          publicId: item.publicId,
+          status: item.status,
+          submittedAt: item.submittedAt,
+          projectName: asRecord(item.projectValues).projectName ?? null,
+          businessPriority:
+            asRecord(item.projectValues).businessPriority ?? null,
+          requester: item.requester,
+          serviceNowNumber: item.serviceNowRecord?.snowNumber ?? null,
+          jiraIssueKeys: item.jiraRecords.map((j) => j.issueKey),
+          platforms: [...new Set(item.flows.map((f) => f.platform))],
+          requestTypes: [...new Set(item.flows.map((f) => f.requestType))],
+          flowCount: item.flows.length,
+          estimatedFlowCount: item.flows.filter(
+            (f) => f.assessmentStatus === 'ESTIMATED',
+          ).length,
+          totalEstimatedHours: item.totalEstimatedHours,
+        })),
+        requestId: request.requestId,
+      }
+    },
+  )
+
+  app.get(
+    '/api/v1/architect/requests/:id',
+    { preHandler: [requireAssess] },
+    async (request, reply) => {
+      const params = z.object({ id: z.string().min(1) }).parse(request.params)
+      const item = await options.prisma.intakeRequest.findUnique({
+        where: { id: params.id },
+        include: {
+          flows: {
+            orderBy: { sortOrder: 'asc' },
+            include: {
+              jiraRecord: true,
+              assessment: true,
+            },
+          },
+          template: {
+            include: { fields: { orderBy: { displayOrder: 'asc' } } },
+          },
+          requester: { select: { id: true, name: true, email: true } },
+          serviceNowRecord: true,
+          jiraRecords: { orderBy: { createdAt: 'asc' } },
+        },
+      })
+
+      if (!item || item.status === 'DRAFT') {
+        return reply.status(404).send({
+          error: 'not_found',
+          message: 'Submitted request not found',
+          requestId: request.requestId,
+        })
+      }
+
+      return {
+        request: item,
+        estimationCategories: ESTIMATION_CATEGORIES,
+        requestId: request.requestId,
+      }
+    },
+  )
+
+  app.get(
+    '/api/v1/architect/flows/:flowId/assessment',
+    { preHandler: [requireAssess] },
+    async (request, reply) => {
+      const params = z
+        .object({ flowId: z.string().min(1) })
+        .parse(request.params)
+
+      const flow = await options.prisma.intakeFlow.findUnique({
+        where: { id: params.flowId },
+        include: {
+          request: {
+            include: {
+              serviceNowRecord: true,
+              requester: { select: { id: true, name: true, email: true } },
+            },
+          },
+          jiraRecord: { include: { serviceNow: true } },
+          assessment: true,
+        },
+      })
+
+      if (!flow || flow.request.status === 'DRAFT') {
+        return reply.status(404).send({
+          error: 'not_found',
+          message: 'Flow not found',
+          requestId: request.requestId,
+        })
+      }
+
+      let assessment = flow.assessment
+      if (!assessment) {
+        assessment = await getOrCreateAssessmentDraft(options.prisma, {
+          flowId: flow.id,
+          architectId: request.user!.id,
+        })
+      }
+
+      const historical = await previewHistoricalEligibility(
+        options.prisma,
+        flow.id,
+      )
+
+      return {
+        flow,
+        assessment,
+        historical,
+        estimationCategories: ESTIMATION_CATEGORIES,
+        requestId: request.requestId,
+      }
+    },
+  )
+
+  app.put(
+    '/api/v1/architect/flows/:flowId/assessment',
+    { preHandler: [requireAssess] },
+    async (request, reply) => {
+      const params = z
+        .object({ flowId: z.string().min(1) })
+        .parse(request.params)
+      const body = z
+        .object({
+          solutionApproach: z.string().optional(),
+          assessmentNotes: z.string().optional(),
+          assumptions: z.string().optional(),
+          dependencies: z.string().optional(),
+          risksConstraints: z.string().optional(),
+          discoveryHours: z.number().nonnegative().nullable().optional(),
+          developmentHours: z.number().nonnegative().nullable().optional(),
+          sitHours: z.number().nonnegative().nullable().optional(),
+          uatHours: z.number().nonnegative().nullable().optional(),
+          productionHours: z.number().nonnegative().nullable().optional(),
+        })
+        .parse(request.body)
+
+      try {
+        const assessment = await saveAssessmentDraft(options.prisma, {
+          flowId: params.flowId,
+          architectId: request.user!.id,
+          ...body,
+        })
+        return { assessment, requestId: request.requestId }
+      } catch (error) {
+        const err = error as { statusCode?: number; message?: string; code?: string }
+        if (err.statusCode) {
+          return reply.status(err.statusCode).send({
+            error: err.code ?? 'assessment_error',
+            message: err.message,
+            requestId: request.requestId,
+          })
+        }
+        throw error
+      }
+    },
+  )
+
+  app.post(
+    '/api/v1/architect/flows/:flowId/assessment/finalize',
+    { preHandler: [requireAssess] },
+    async (request, reply) => {
+      const params = z
+        .object({ flowId: z.string().min(1) })
+        .parse(request.params)
+      const body = z
+        .object({
+          confirm: z.literal(true),
+          solutionApproach: z.string().optional(),
+          assessmentNotes: z.string().optional(),
+          assumptions: z.string().optional(),
+          dependencies: z.string().optional(),
+          risksConstraints: z.string().optional(),
+          discoveryHours: z.number().nonnegative().optional(),
+          developmentHours: z.number().nonnegative().optional(),
+          sitHours: z.number().nonnegative().optional(),
+          uatHours: z.number().nonnegative().optional(),
+          productionHours: z.number().nonnegative().optional(),
+        })
+        .parse(request.body)
+
+      try {
+        const assessment = await finalizeAssessment(options.prisma, {
+          flowId: params.flowId,
+          architectId: request.user!.id,
+          ...body,
+        })
+        return { assessment, requestId: request.requestId }
+      } catch (error) {
+        const err = error as { statusCode?: number; message?: string; code?: string }
+        if (err.statusCode) {
+          return reply.status(err.statusCode).send({
+            error: err.code ?? 'finalize_error',
+            message: err.message,
+            requestId: request.requestId,
+          })
+        }
+        throw error
+      }
+    },
+  )
+
+  app.get(
+    '/api/v1/architect/flows/:flowId/historical',
+    { preHandler: [requireAssess] },
+    async (request, reply) => {
+      const params = z
+        .object({ flowId: z.string().min(1) })
+        .parse(request.params)
+      try {
+        const historical = await previewHistoricalEligibility(
+          options.prisma,
+          params.flowId,
+        )
+        return { ...historical, requestId: request.requestId }
+      } catch (error) {
+        const err = error as { statusCode?: number; message?: string }
+        if (err.statusCode) {
+          return reply.status(err.statusCode).send({
+            error: 'not_found',
+            message: err.message,
+            requestId: request.requestId,
+          })
+        }
+        throw error
+      }
+    },
+  )
+
+  app.post(
+    '/api/v1/architect/flows/:flowId/ai-estimate',
+    { preHandler: [requireAssess] },
+    async (request, reply) => {
+      const params = z
+        .object({ flowId: z.string().min(1) })
+        .parse(request.params)
+
+      try {
+        const result = await generateAiEstimate(options.prisma, options.env, {
+          flowId: params.flowId,
+          architectId: request.user!.id,
+          correlationId: request.requestId,
+        })
+        return { ...result, requestId: request.requestId }
+      } catch (error) {
+        if (error instanceof OpenAiNotConfiguredError) {
+          return reply.status(503).send({
+            error: error.code,
+            message: error.message,
+            requestId: request.requestId,
+          })
+        }
+        const err = error as {
+          statusCode?: number
+          message?: string
+          code?: string
+        }
+        if (err.statusCode) {
+          return reply.status(err.statusCode).send({
+            error: err.code ?? 'ai_estimate_failed',
+            message: err.message,
+            requestId: request.requestId,
+          })
+        }
+        throw error
+      }
+    },
+  )
+
+  app.post(
+    '/api/v1/architect/flows/:flowId/use-ai-suggestion',
+    { preHandler: [requireAssess] },
+    async (request, reply) => {
+      const params = z
+        .object({ flowId: z.string().min(1) })
+        .parse(request.params)
+      try {
+        const assessment = await applyAiSuggestionToDraft(options.prisma, {
+          flowId: params.flowId,
+          architectId: request.user!.id,
+        })
+        return { assessment, requestId: request.requestId }
+      } catch (error) {
+        const err = error as {
+          statusCode?: number
+          message?: string
+          code?: string
+        }
+        if (err.statusCode) {
+          return reply.status(err.statusCode).send({
+            error: err.code ?? 'apply_suggestion_failed',
+            message: err.message,
+            requestId: request.requestId,
+          })
+        }
+        throw error
+      }
+    },
+  )
+}

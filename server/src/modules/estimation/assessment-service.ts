@@ -1,0 +1,456 @@
+import { Prisma } from '../../generated/prisma/client.js'
+import type { PrismaClient } from '../../db/prisma.js'
+import { DatabaseJiraIntegration } from '../integrations/jira-db.js'
+import { deriveProjectStatus, jiraStatusForFlow } from '../lifecycle/status.js'
+import {
+  ESTIMATION_CATEGORIES,
+  aiBreakdownFromAssessment,
+  breakdownFromAssessment,
+  emptyBreakdown,
+  sumBreakdown,
+  validateBreakdownHours,
+} from './categories.js'
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, unknown>
+  }
+  return {}
+}
+
+async function recalculateProjectTotals(
+  prisma: PrismaClient | Prisma.TransactionClient,
+  requestId: string,
+) {
+  const flows = await prisma.intakeFlow.findMany({
+    where: { requestId },
+    include: { assessment: true },
+    orderBy: { sortOrder: 'asc' },
+  })
+
+  const projectStatus = deriveProjectStatus(
+    flows.map((flow) => flow.assessmentStatus),
+  )
+
+  const categoryTotals = emptyBreakdown()
+  let totalHours = 0
+  let estimatedCount = 0
+
+  for (const flow of flows) {
+    if (flow.assessmentStatus !== 'ESTIMATED' || !flow.assessment) continue
+    const breakdown = breakdownFromAssessment(flow.assessment)
+    if (!breakdown) continue
+    estimatedCount += 1
+    totalHours += sumBreakdown(breakdown)
+    for (const category of ESTIMATION_CATEGORIES) {
+      categoryTotals[category.key] += breakdown[category.key]
+    }
+  }
+
+  await prisma.intakeRequest.update({
+    where: { id: requestId },
+    data: {
+      status: projectStatus,
+      totalEstimatedHours: estimatedCount > 0 ? totalHours : null,
+      estimationCategoryTotals:
+        estimatedCount > 0
+          ? (categoryTotals as unknown as Prisma.InputJsonValue)
+          : Prisma.DbNull,
+    },
+  })
+
+  return { projectStatus, totalHours, categoryTotals, estimatedCount }
+}
+
+export async function listAssessmentQueue(
+  prisma: PrismaClient,
+  query: {
+    q?: string
+    platform?: 'OIC' | 'OMFT'
+    requestType?: 'NEW' | 'ENHANCEMENT'
+    status?: string
+  },
+) {
+  const requests = await prisma.intakeRequest.findMany({
+    where: {
+      status: { not: 'DRAFT' },
+    },
+    include: {
+      requester: { select: { id: true, name: true, email: true } },
+      serviceNowRecord: true,
+      jiraRecords: { orderBy: { createdAt: 'asc' } },
+      flows: {
+        orderBy: { sortOrder: 'asc' },
+        include: { assessment: true, jiraRecord: true },
+      },
+    },
+    orderBy: [{ submittedAt: 'desc' }, { updatedAt: 'desc' }],
+  })
+
+  return requests.filter((request) => {
+    if (query.status && request.status !== query.status) return false
+    if (query.platform) {
+      if (!request.flows.some((f) => f.platform === query.platform)) {
+        return false
+      }
+    }
+    if (query.requestType) {
+      if (!request.flows.some((f) => f.requestType === query.requestType)) {
+        return false
+      }
+    }
+    if (query.q) {
+      const needle = query.q.toLowerCase()
+      const projectName = String(
+        asRecord(request.projectValues).projectName ?? '',
+      ).toLowerCase()
+      const snow = request.serviceNowRecord?.snowNumber.toLowerCase() ?? ''
+      const jiraKeys = request.jiraRecords
+        .map((j) => j.issueKey.toLowerCase())
+        .join(' ')
+      return (
+        request.publicId.toLowerCase().includes(needle) ||
+        projectName.includes(needle) ||
+        snow.includes(needle) ||
+        jiraKeys.includes(needle) ||
+        request.flows.some((f) => f.name.toLowerCase().includes(needle))
+      )
+    }
+    return true
+  })
+}
+
+export async function getOrCreateAssessmentDraft(
+  prisma: PrismaClient,
+  input: {
+    flowId: string
+    architectId: string
+  },
+) {
+  const flow = await prisma.intakeFlow.findUnique({
+    where: { id: input.flowId },
+    include: {
+      request: true,
+      jiraRecord: true,
+      assessment: true,
+    },
+  })
+
+  if (!flow || flow.request.status === 'DRAFT') {
+    throw Object.assign(new Error('Flow not found'), { statusCode: 404 })
+  }
+  if (!flow.jiraRecord) {
+    throw Object.assign(new Error('Jira record missing for flow'), {
+      statusCode: 409,
+    })
+  }
+
+  if (flow.assessment) {
+    return flow.assessment
+  }
+
+  const created = await prisma.$transaction(async (tx) => {
+    const assessment = await tx.flowAssessment.create({
+      data: {
+        requestId: flow.requestId,
+        flowId: flow.id,
+        architectId: input.architectId,
+        status: 'DRAFT',
+      },
+    })
+
+    await tx.intakeFlow.update({
+      where: { id: flow.id },
+      data: { assessmentStatus: 'ASSESSMENT_IN_PROGRESS' },
+    })
+
+    await tx.jiraStg.update({
+      where: { id: flow.jiraRecord!.id },
+      data: {
+        status: jiraStatusForFlow('ASSESSMENT_IN_PROGRESS'),
+        assessmentId: assessment.id,
+      },
+    })
+
+    await recalculateProjectTotals(tx, flow.requestId)
+    return assessment
+  })
+
+  return created
+}
+
+export async function saveAssessmentDraft(
+  prisma: PrismaClient,
+  input: {
+    flowId: string
+    architectId: string
+    solutionApproach?: string
+    assessmentNotes?: string
+    assumptions?: string
+    dependencies?: string
+    risksConstraints?: string
+    discoveryHours?: number | null
+    developmentHours?: number | null
+    sitHours?: number | null
+    uatHours?: number | null
+    productionHours?: number | null
+  },
+) {
+  const assessment = await getOrCreateAssessmentDraft(prisma, {
+    flowId: input.flowId,
+    architectId: input.architectId,
+  })
+
+  if (assessment.status === 'FINALIZED') {
+    throw Object.assign(new Error('Assessment is already finalized'), {
+      statusCode: 409,
+      code: 'ALREADY_FINALIZED',
+    })
+  }
+
+  const incomingHours: Record<string, unknown> = {}
+  if (input.discoveryHours !== undefined) {
+    incomingHours.discovery = input.discoveryHours
+  }
+  if (input.developmentHours !== undefined) {
+    incomingHours.development = input.developmentHours
+  }
+  if (input.sitHours !== undefined) incomingHours.sit = input.sitHours
+  if (input.uatHours !== undefined) incomingHours.uat = input.uatHours
+  if (input.productionHours !== undefined) {
+    incomingHours.production = input.productionHours
+  }
+
+  if (Object.keys(incomingHours).length > 0) {
+    const validated = validateBreakdownHours(incomingHours, {
+      requireAll: false,
+    })
+    if (!validated.ok) {
+      throw Object.assign(new Error(validated.errors.join('; ')), {
+        statusCode: 400,
+      })
+    }
+  }
+
+  const nextDiscovery =
+    input.discoveryHours !== undefined
+      ? input.discoveryHours
+      : assessment.discoveryHours
+  const nextDevelopment =
+    input.developmentHours !== undefined
+      ? input.developmentHours
+      : assessment.developmentHours
+  const nextSit =
+    input.sitHours !== undefined ? input.sitHours : assessment.sitHours
+  const nextUat =
+    input.uatHours !== undefined ? input.uatHours : assessment.uatHours
+  const nextProduction =
+    input.productionHours !== undefined
+      ? input.productionHours
+      : assessment.productionHours
+
+  let totalHours: number | null = null
+  if (
+    nextDiscovery != null &&
+    nextDevelopment != null &&
+    nextSit != null &&
+    nextUat != null &&
+    nextProduction != null
+  ) {
+    totalHours =
+      nextDiscovery + nextDevelopment + nextSit + nextUat + nextProduction
+  }
+
+  const updated = await prisma.flowAssessment.update({
+    where: { id: assessment.id },
+    data: {
+      solutionApproach:
+        input.solutionApproach ?? assessment.solutionApproach,
+      assessmentNotes: input.assessmentNotes ?? assessment.assessmentNotes,
+      assumptions: input.assumptions ?? assessment.assumptions,
+      dependencies: input.dependencies ?? assessment.dependencies,
+      risksConstraints: input.risksConstraints ?? assessment.risksConstraints,
+      discoveryHours: nextDiscovery,
+      developmentHours: nextDevelopment,
+      sitHours: nextSit,
+      uatHours: nextUat,
+      productionHours: nextProduction,
+      totalHours,
+    },
+  })
+
+  await recalculateProjectTotals(prisma, assessment.requestId)
+  return updated
+}
+
+export async function applyAiSuggestionToDraft(
+  prisma: PrismaClient,
+  input: { flowId: string; architectId: string },
+) {
+  const assessment = await getOrCreateAssessmentDraft(prisma, input)
+  if (assessment.status === 'FINALIZED') {
+    throw Object.assign(new Error('Assessment is already finalized'), {
+      statusCode: 409,
+    })
+  }
+  const ai = aiBreakdownFromAssessment(assessment)
+  if (!ai) {
+    throw Object.assign(new Error('No AI suggestion available to apply'), {
+      statusCode: 400,
+    })
+  }
+
+  return saveAssessmentDraft(prisma, {
+    flowId: input.flowId,
+    architectId: input.architectId,
+    discoveryHours: ai.discovery,
+    developmentHours: ai.development,
+    sitHours: ai.sit,
+    uatHours: ai.uat,
+    productionHours: ai.production,
+  })
+}
+
+export async function finalizeAssessment(
+  prisma: PrismaClient,
+  input: {
+    flowId: string
+    architectId: string
+    confirm: boolean
+    solutionApproach?: string
+    assessmentNotes?: string
+    assumptions?: string
+    dependencies?: string
+    risksConstraints?: string
+    discoveryHours?: number
+    developmentHours?: number
+    sitHours?: number
+    uatHours?: number
+    productionHours?: number
+  },
+) {
+  if (!input.confirm) {
+    throw Object.assign(
+      new Error('Explicit confirmation is required to finalize'),
+      { statusCode: 400, code: 'CONFIRMATION_REQUIRED' },
+    )
+  }
+
+  await saveAssessmentDraft(prisma, {
+    flowId: input.flowId,
+    architectId: input.architectId,
+    solutionApproach: input.solutionApproach,
+    assessmentNotes: input.assessmentNotes,
+    assumptions: input.assumptions,
+    dependencies: input.dependencies,
+    risksConstraints: input.risksConstraints,
+    discoveryHours: input.discoveryHours,
+    developmentHours: input.developmentHours,
+    sitHours: input.sitHours,
+    uatHours: input.uatHours,
+    productionHours: input.productionHours,
+  })
+
+  const flow = await prisma.intakeFlow.findUniqueOrThrow({
+    where: { id: input.flowId },
+    include: { assessment: true, jiraRecord: true },
+  })
+
+  if (!flow.assessment || !flow.jiraRecord) {
+    throw Object.assign(new Error('Assessment or Jira record missing'), {
+      statusCode: 409,
+    })
+  }
+
+  if (flow.assessment.status === 'FINALIZED') {
+    throw Object.assign(new Error('Assessment is already finalized'), {
+      statusCode: 409,
+      code: 'ALREADY_FINALIZED',
+    })
+  }
+
+  const validated = validateBreakdownHours(
+    {
+      discovery: flow.assessment.discoveryHours,
+      development: flow.assessment.developmentHours,
+      sit: flow.assessment.sitHours,
+      uat: flow.assessment.uatHours,
+      production: flow.assessment.productionHours,
+    },
+    { requireAll: true },
+  )
+  if (!validated.ok) {
+    throw Object.assign(new Error(validated.errors.join('; ')), {
+      statusCode: 400,
+      code: 'INCOMPLETE_ESTIMATE',
+    })
+  }
+
+  const totalHours = sumBreakdown(validated.breakdown)
+  const finalizedAt = new Date()
+
+  return prisma.$transaction(async (tx) => {
+    const locked = await tx.flowAssessment.updateMany({
+      where: {
+        id: flow.assessment!.id,
+        status: 'DRAFT',
+      },
+      data: {
+        status: 'FINALIZED',
+        finalizedAt,
+        discoveryHours: validated.breakdown.discovery,
+        developmentHours: validated.breakdown.development,
+        sitHours: validated.breakdown.sit,
+        uatHours: validated.breakdown.uat,
+        productionHours: validated.breakdown.production,
+        totalHours,
+        solutionApproach:
+          input.solutionApproach ?? flow.assessment!.solutionApproach,
+        assessmentNotes:
+          input.assessmentNotes ?? flow.assessment!.assessmentNotes,
+        assumptions: input.assumptions ?? flow.assessment!.assumptions,
+        dependencies: input.dependencies ?? flow.assessment!.dependencies,
+        risksConstraints:
+          input.risksConstraints ?? flow.assessment!.risksConstraints,
+      },
+    })
+
+    if (locked.count !== 1) {
+      throw Object.assign(new Error('Assessment is already finalized'), {
+        statusCode: 409,
+        code: 'ALREADY_FINALIZED',
+      })
+    }
+
+    await tx.intakeFlow.update({
+      where: { id: flow.id },
+      data: { assessmentStatus: 'ESTIMATED' },
+    })
+
+    const jira = new DatabaseJiraIntegration(tx)
+    await jira.updateEstimation(flow.jiraRecord!.id, {
+      status: jiraStatusForFlow('ESTIMATED'),
+      estimatedEffortHours: totalHours,
+      estimationBreakdown: validated.breakdown,
+      assessmentId: flow.assessment!.id,
+    })
+
+    await recalculateProjectTotals(tx, flow.requestId)
+
+    return tx.flowAssessment.findUniqueOrThrow({
+      where: { id: flow.assessment!.id },
+      include: {
+        flow: { include: { jiraRecord: true } },
+        request: {
+          select: {
+            id: true,
+            publicId: true,
+            status: true,
+            totalEstimatedHours: true,
+            estimationCategoryTotals: true,
+          },
+        },
+      },
+    })
+  })
+}

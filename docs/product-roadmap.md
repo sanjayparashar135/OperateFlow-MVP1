@@ -41,7 +41,7 @@ OperateFlow is an AI-powered enterprise delivery coordination platform for organ
 
 ## Deferred capabilities
 
-Teams, Outlook, resource assignment, status follow-ups, RAG, embeddings, service knowledge discovery, and autonomous agents are deferred.
+Teams, Outlook, resource assignment, status follow-ups, RAG, embeddings, service knowledge discovery, and autonomous agents are deferred. Requester estimate approval, developer execution workflow, and real external Jira/ServiceNow API connections remain deferred.
 
 ## Technology stack and architecture
 
@@ -51,8 +51,8 @@ Teams, Outlook, resource assignment, status follow-ups, RAG, embeddings, service
 | Backend | Node.js, TypeScript, Fastify, Zod |
 | Database | PostgreSQL, Prisma ORM 7 (driver adapter) and migrations, Docker local DB |
 | Architecture | Modular monolith; clear FE / API / logic / persistence / adapter boundaries |
-| Future AI | OpenAI SDK, lightweight TypeScript orchestration, structured outputs, named agents |
-| Observability | Structured logging, correlation IDs, OpenTelemetry-compatible direction |
+| AI | OpenAI SDK Responses API, lightweight TypeScript orchestration, structured outputs, named agents |
+| Observability | Structured logging, correlation IDs, PostgreSQL traces/spans, OpenTelemetry-compatible direction |
 | Testing | Vitest, Fastify API testing, Playwright where appropriate |
 | Deployment | Docker Compose; portable local and future VM config |
 
@@ -64,7 +64,8 @@ Teams, Outlook, resource assignment, status follow-ups, RAG, embeddings, service
 - Avoid unnecessary production-level complexity; document simulated integrations and production limitations clearly.
 - Build 1 establishes application foundation and UI shell.
 - Build 2 adds authentication modes (`AUTH_MODE=demo` persona selection for demos; retained local password auth), RBAC, versioned intake templates, and draft intake.
-- Build 3 adds real OpenAI Intelligent Intake (Responses API + structured outputs, lightweight named-agent orchestration, template-guided extraction) and PostgreSQL-backed AI observability (traces/spans, tokens, estimated CAD cost). Final submission and external tickets remain deferred.
+- Build 3 adds real OpenAI Intelligent Intake (Responses API + structured outputs, lightweight named-agent orchestration, template-guided extraction) and PostgreSQL-backed AI observability (traces/spans, tokens, estimated CAD cost).
+- **Builds 4 & 5 (delivered):** deterministic request submission; database-backed ServiceNow/Jira staging adapters (`SERVICENOW_STG_TBL`, `JIRA_STG_TBL`); project/flow lifecycle statuses; Solution Architect Workbench; five-category estimation; historical comparable Jira retrieval; Estimation Analysis Agent with validated advisory suggestions; dashboard/requests visibility by persona; estimation observability spans.
 - Demo Mode uses database-backed personas (Requester, Solution Architect, Project Manager, Development Lead, Developer). Development Lead holds Administration and Observability demo permissions. Enterprise SSO remains deferred for future client deployments.
 - Later builds implement remaining roadmap items under explicit approval.
 - Seed only authorized development/demo users and template reference data — not fictional business transactions.

@@ -18,6 +18,9 @@ describe('application shell navigation', () => {
     expect(NAV_ITEMS.find((item) => item.id === 'requests')?.available).toBe(
       true,
     )
+    expect(NAV_ITEMS.find((item) => item.id === 'architect')?.available).toBe(
+      true,
+    )
     expect(
       NAV_ITEMS.find((item) => item.id === 'administration')?.available,
     ).toBe(true)

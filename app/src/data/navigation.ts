@@ -62,7 +62,9 @@ export const NAV_ITEMS: NavItem[] = [
     available: true,
     visible: (permissions) =>
       Boolean(
-        permissions?.canReadOwnDraft || permissions?.canReadAllDrafts,
+        permissions?.canReadOwnDraft ||
+          permissions?.canReadAllDrafts ||
+          permissions?.canReadSubmitted,
       ),
   },
   {
@@ -73,8 +75,8 @@ export const NAV_ITEMS: NavItem[] = [
     description:
       'Flow-level assessment and estimation with architect-owned decisions.',
     icon: Ruler,
-    available: false,
-    visible: () => true,
+    available: true,
+    visible: (permissions) => Boolean(permissions?.canAssessRequests),
   },
   {
     id: 'observability',
@@ -112,6 +114,9 @@ export function getNavItemByPath(pathname: string): NavItem {
   }
   if (pathname.startsWith('/requests/')) {
     return NAV_ITEMS.find((item) => item.id === 'requests')!
+  }
+  if (pathname.startsWith('/architect/')) {
+    return NAV_ITEMS.find((item) => item.id === 'architect')!
   }
   return NAV_ITEMS[0]!
 }
