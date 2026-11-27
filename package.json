@@ -1,0 +1,34 @@
+{
+  "name": "operateflow-mvp1",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "app",
+    "server"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspaces --if-present",
+    "dev:app": "npm run dev -w app",
+    "dev:server": "npm run dev -w server",
+    "build": "npm run build -w server && npm run build -w app",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w app",
+    "lint": "npm run lint -w app && npm run lint -w server",
+    "test": "npm run test -w server && npm run test -w app",
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose down",
+    "db:migrate": "npm run db:migrate -w server",
+    "db:generate": "npm run db:generate -w server",
+    "persistence:test": "npm run persistence:test -w server",
+    "persistence:restart": "npm run persistence:restart -w server"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "allowScripts": {
+    "prisma@6.19.3": true,
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "esbuild@0.28.2": true,
+    "esbuild@0.25.12": true
+  }
+}

@@ -13,7 +13,7 @@ export function AppShell() {
         <button
           type="button"
           aria-label="Close navigation overlay"
-          className="fixed inset-0 z-30 bg-of-ink/30 lg:hidden"
+          className="fixed inset-0 z-30 bg-of-ink/25 lg:hidden"
           onClick={closeSidebar}
         />
       ) : null}

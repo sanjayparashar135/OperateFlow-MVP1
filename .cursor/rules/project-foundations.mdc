@@ -1,37 +1,30 @@
-
 ---
-description: Core OperateFlow demo project instructions
+description: Core OperateFlow product and development foundations
 alwaysApply: true
 ---
 
 # OperateFlow — Project Foundations
 
 ## Product
-- Build an interactive management demonstration of OperateFlow, an AI-powered enterprise delivery coordination platform.
-- Treat `docs/demo-blueprint.md` as the functional specification.
-- Preserve the approved five-stage lifecycle.
-- Do not introduce new product features or architectural commitments without approval.
+- OperateFlow is an AI-powered enterprise delivery coordination platform for OIC and OMFT integrations.
+- Treat `docs/product-roadmap.md` as the product direction reference.
+- Implement only the approved build scope. Do not implement future roadmap items without approval.
+- Prefer reuse of existing UI components and design tokens over redevelopment.
 
-## Simulation Boundaries
-- This is a frontend-only concept simulation.
-- Use fictional data and scripted AI responses.
-- No real LLM calls, backend services, databases, authentication, ServiceNow, Jira, Teams, Outlook, or calendar integrations.
-- All external actions must be clearly represented as simulated.
-- Use shared simulation state so screens remain consistent.
+## Architecture
+- Modular monolith: React/Vite frontend (`app/`), Fastify/TypeScript API (`server/`), PostgreSQL via Prisma.
+- Frontend-only simulation and scripted demo workflows are retired. Do not reintroduce them.
+- External systems (ServiceNow, Jira, etc.) use replaceable database-backed adapters when introduced.
+- No microservices, Kubernetes, Redis, message brokers, vector databases, LangChain, or LangGraph.
 
-## Personas
-- Business Requester: John Harrison
-- Project Manager: Radhe Shyam
-- Technical Lead: Sanjay Parashar
-- Developer: Ajay Raj
-- Integration Lead: Sreekanth Mamdekar
-- Delivery Owner: Omer Ahmed
+## Scope discipline
+- No LLM calls, agent orchestration, production auth, Teams/Outlook, or domain CRUD until approved.
+- No speculative schemas or infrastructure beyond the approved build.
+- Never commit, push, or run destructive Git operations without explicit approval.
+- Do not access or modify OperateFlow-Demo or OperateFlow-AI.
 
-## Development Workflow
-- Before substantial changes, explain the implementation approach.
-- Implement only the approved task scope.
-- Prefer simple, maintainable solutions over unnecessary abstractions.
+## Workflow
+- Prefer simple, maintainable solutions.
 - Keep changes focused and reviewable.
-- Run appropriate checks after implementation.
-- Do not install dependencies or modify project configuration without explaining why.
-- Never commit, push, delete large sections, or perform destructive Git operations without explicit approval.
+- Run typecheck, lint, tests, and builds after substantive work.
+- Explain dependency or config changes before introducing them.

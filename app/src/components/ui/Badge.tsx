@@ -1,17 +1,5 @@
 import type { ReactNode } from 'react'
-import type {
-  DeliveryHealth,
-  LifecycleStage,
-  Priority,
-  WorkflowStatus,
-} from '../../types/delivery'
-import {
-  healthTone,
-  priorityTone,
-  stageTone,
-  statusTone,
-  type BadgeTone,
-} from './badgeTone'
+import type { BadgeTone } from './badgeTone'
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
   neutral: 'bg-slate-100 text-of-ink-secondary ring-of-border',
@@ -40,20 +28,4 @@ export function Badge({
       {children}
     </span>
   )
-}
-
-export function HealthBadge({ health }: { health: DeliveryHealth }) {
-  return <Badge tone={healthTone(health)}>{health}</Badge>
-}
-
-export function StatusBadge({ status }: { status: WorkflowStatus }) {
-  return <Badge tone={statusTone(status)}>{status}</Badge>
-}
-
-export function StageBadge({ stage }: { stage: LifecycleStage }) {
-  return <Badge tone={stageTone(stage)}>{stage}</Badge>
-}
-
-export function PriorityBadge({ priority }: { priority: Priority }) {
-  return <Badge tone={priorityTone(priority)}>{priority}</Badge>
 }

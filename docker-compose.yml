@@ -1,0 +1,26 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: operateflow-postgres
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-operateflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-operateflow_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-operateflow}
+    volumes:
+      - operateflow_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U ${POSTGRES_USER:-operateflow} -d ${POSTGRES_DB:-operateflow}',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  operateflow_pgdata:

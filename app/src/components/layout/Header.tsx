@@ -1,13 +1,9 @@
 import { Bell, Menu, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { useRole } from '../../context/useRole'
 import { getNavItemByPath } from '../../data/navigation'
-import type { PersonaId } from '../../types/persona'
 import { Avatar } from '../ui/Avatar'
 import { IconButton } from '../ui/IconButton'
-import { ResetDemoButton } from './ResetDemoButton'
-import { SimulationBadge } from './SimulationBadge'
 
 interface HeaderProps {
   sidebarOpen: boolean
@@ -17,7 +13,6 @@ interface HeaderProps {
 export function Header({ sidebarOpen, onToggleSidebar }: HeaderProps) {
   const { pathname } = useLocation()
   const currentNav = getNavItemByPath(pathname)
-  const { personas, currentPersona, setPersonaId } = useRole()
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const panelId = useId()
   const notificationRef = useRef<HTMLDivElement>(null)
@@ -55,7 +50,7 @@ export function Header({ sidebarOpen, onToggleSidebar }: HeaderProps) {
   }, [notificationsOpen])
 
   return (
-    <header className="flex h-16 shrink-0 items-center gap-4 border-b border-of-border bg-of-surface px-4 sm:px-6">
+    <header className="flex h-16 shrink-0 items-center gap-4 border-b border-of-border bg-of-surface/95 px-4 backdrop-blur-sm sm:px-6">
       <IconButton
         label={sidebarOpen ? 'Close navigation' : 'Open navigation'}
         className="lg:hidden"
@@ -69,31 +64,15 @@ export function Header({ sidebarOpen, onToggleSidebar }: HeaderProps) {
       </IconButton>
 
       <div className="min-w-0 flex-1">
+        <p className="m-0 text-[11px] font-semibold tracking-[0.08em] text-of-ink-muted uppercase">
+          {currentNav.label}
+        </p>
         <h1 className="m-0 truncate text-lg font-semibold tracking-tight text-of-ink">
           {currentNav.title}
         </h1>
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3">
-        <SimulationBadge />
-        <ResetDemoButton />
-
-        <label className="sr-only" htmlFor="role-switcher">
-          Switch persona
-        </label>
-        <select
-          id="role-switcher"
-          value={currentPersona.id}
-          onChange={(event) => setPersonaId(event.target.value as PersonaId)}
-          className="max-w-[12rem] cursor-pointer rounded-lg border border-of-border bg-of-surface px-3 py-2 text-sm text-of-ink shadow-sm transition-colors hover:border-of-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-of-primary sm:max-w-xs"
-        >
-          {personas.map((persona) => (
-            <option key={persona.id} value={persona.id}>
-              {persona.name} — {persona.role}
-            </option>
-          ))}
-        </select>
-
         <div className="relative" ref={notificationRef}>
           <IconButton
             label="Notifications"
@@ -119,20 +98,20 @@ export function Header({ sidebarOpen, onToggleSidebar }: HeaderProps) {
           ) : null}
         </div>
 
-        <div className="hidden items-center gap-2 border-l border-of-border pl-3 sm:flex">
-          <Avatar initials={currentPersona.initials} />
+        <div className="hidden items-center gap-2.5 border-l border-of-border pl-3 sm:flex">
+          <Avatar initials="LD" />
           <div className="min-w-0">
             <p className="truncate text-sm font-medium text-of-ink">
-              {currentPersona.name}
+              Local Developer
             </p>
             <p className="truncate text-xs text-of-ink-muted">
-              {currentPersona.role}
+              Auth deferred
             </p>
           </div>
         </div>
 
         <div className="sm:hidden">
-          <Avatar initials={currentPersona.initials} size="sm" />
+          <Avatar initials="LD" size="sm" />
         </div>
       </div>
     </header>

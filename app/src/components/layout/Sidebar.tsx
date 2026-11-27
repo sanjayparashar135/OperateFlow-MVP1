@@ -8,10 +8,6 @@ interface SidebarProps {
 }
 
 function isNavActive(pathname: string, itemPath: string): boolean {
-  if (itemPath === '/overview') return pathname === '/overview'
-  if (itemPath === '/requests') {
-    return pathname === '/requests' || pathname.startsWith('/requests/')
-  }
   return pathname === itemPath || pathname.startsWith(`${itemPath}/`)
 }
 
@@ -26,42 +22,57 @@ export function Sidebar({ open, onNavigate }: SidebarProps) {
     >
       <div className="flex h-16 items-center border-b border-of-border px-5">
         <Link
-          to="/"
+          to="/dashboard"
           onClick={onNavigate}
           className="flex min-w-0 items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-of-primary"
-          aria-label="Return to OperateFlow welcome page"
+          aria-label="OperateFlow dashboard"
         >
           <OperateFlowMark className="h-9 w-9 shrink-0" />
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-of-ink">
+            <p className="truncate text-sm font-semibold tracking-tight text-of-ink">
               OperateFlow
             </p>
             <p className="truncate text-xs text-of-ink-muted">
-              Delivery Coordination Platform
+              Delivery coordination
             </p>
           </div>
         </Link>
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Primary">
-        <ul className="m-0 flex list-none flex-col gap-1 p-0">
+        <p className="mb-2 px-3 text-[11px] font-semibold tracking-[0.08em] text-of-ink-muted uppercase">
+          Workspace
+        </p>
+        <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon
             const active = isNavActive(pathname, item.path)
             return (
-              <li key={item.path}>
+              <li key={item.id}>
                 <NavLink
                   to={item.path}
-                  end={item.path === '/overview'}
+                  end
                   onClick={onNavigate}
-                  className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                  className={`group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
                     active
-                      ? 'bg-of-primary-soft text-of-primary'
+                      ? 'bg-of-primary-soft text-of-primary shadow-sm ring-1 ring-of-primary-border/70'
                       : 'text-of-ink-secondary hover:bg-white hover:text-of-ink'
                   }`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{item.label}</span>
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      active
+                        ? 'text-of-primary'
+                        : 'text-of-ink-muted group-hover:text-of-ink-secondary'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {!item.available ? (
+                    <span className="rounded-md bg-of-canvas px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-of-ink-muted uppercase ring-1 ring-of-border">
+                      Soon
+                    </span>
+                  ) : null}
                 </NavLink>
               </li>
             )
@@ -70,11 +81,11 @@ export function Sidebar({ open, onNavigate }: SidebarProps) {
       </nav>
 
       <div className="border-t border-of-border px-5 py-4">
-        <p className="text-xs font-medium text-of-ink-muted">
-          Northstar Financial Services
+        <p className="text-xs font-medium text-of-ink-secondary">
+          OperateFlow MVP
         </p>
-        <p className="mt-1 text-xs text-of-ink-muted">
-          Customer Onboarding Portal
+        <p className="mt-1 text-xs leading-relaxed text-of-ink-muted">
+          OIC &amp; OMFT delivery foundation
         </p>
       </div>
     </aside>

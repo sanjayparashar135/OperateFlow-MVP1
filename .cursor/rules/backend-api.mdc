@@ -1,0 +1,25 @@
+---
+description: Fastify API and Prisma conventions for OperateFlow server
+globs: server/**/*.ts, server/prisma/**/*
+alwaysApply: false
+---
+
+# Backend API Conventions
+
+## Stack
+- Node.js, TypeScript, Fastify, Zod validation, Prisma, PostgreSQL.
+- Routes under `/api/v1/*`. Validate env with Zod at startup.
+
+## Cross-cutting
+- Structured logging with request correlation IDs (`x-request-id`).
+- Centralized error handling; never log credentials or secrets.
+- CORS limited to local development origins; bind to localhost in development.
+- Graceful shutdown: close HTTP server and disconnect Prisma.
+
+## Persistence
+- Prefer minimal, approved schemas. No fictional seed data for business entities.
+- Use Prisma migrations for schema changes.
+
+## Quality
+- Cover health/ready and persistence checks with Vitest where applicable.
+- Typecheck and tests must pass for changed server code.

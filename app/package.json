@@ -1,18 +1,18 @@
 {
   "name": "app",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "oxlint",
+    "typecheck": "tsc -b --pretty false",
+    "lint": "oxlint src",
     "preview": "vite preview",
-    "validate:portfolio": "tsx scripts/validate-portfolio.mts",
-    "validate:simulation": "tsx scripts/validate-simulation.mts"
+    "test": "vitest run"
   },
   "dependencies": {
-    "lucide-react": "^1.59.0",
+    "lucide-react": "^0.544.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router-dom": "^7.18.4"
@@ -25,8 +25,8 @@
     "@vitejs/plugin-react": "^6.1.1",
     "oxlint": "^1.81.0",
     "tailwindcss": "^4.3.3",
-    "tsx": "^4.23.15",
-    "typescript": "~6.0.2",
-    "vite": "^8.3.0"
+    "typescript": "~5.9.3",
+    "vite": "^8.3.0",
+    "vitest": "4.1.12"
   }
 }

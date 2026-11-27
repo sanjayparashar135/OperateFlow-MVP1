@@ -1,29 +1,14 @@
-const DISPLAY_DATE = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-  timeZone: 'UTC',
-})
+/** Shared display helpers for future domain screens. */
 
-const DISPLAY_DATETIME = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-  timeZone: 'UTC',
-})
-
-/** Format an ISO date (YYYY-MM-DD) for display without using local wall clock. */
 export function formatDisplayDate(isoDate: string): string {
-  const [year, month, day] = isoDate.split('-').map(Number)
-  return DISPLAY_DATE.format(new Date(Date.UTC(year, month - 1, day)))
-}
+  const date = new Date(`${isoDate}T00:00:00`)
+  if (Number.isNaN(date.getTime())) {
+    return isoDate
+  }
 
-/** Format an ISO datetime for activity timestamps. */
-export function formatDisplayDateTime(isoDateTime: string): string {
-  return DISPLAY_DATETIME.format(new Date(isoDateTime + 'Z'))
-}
-
-export function greetingForPersona(name: string): string {
-  return `Hello, ${name}`
+  return new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  }).format(date)
 }
