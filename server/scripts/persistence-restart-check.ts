@@ -7,7 +7,7 @@ import { execSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { PrismaClient } from '@prisma/client'
+import { createPrismaClient } from '../src/db/prisma.js'
 
 const rootDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -18,7 +18,10 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function waitForDatabase(prisma: PrismaClient, attempts = 30) {
+async function waitForDatabase(
+  prisma: ReturnType<typeof createPrismaClient>,
+  attempts = 30,
+) {
   for (let i = 0; i < attempts; i += 1) {
     try {
       await prisma.$queryRaw`SELECT 1`
@@ -31,7 +34,7 @@ async function waitForDatabase(prisma: PrismaClient, attempts = 30) {
 }
 
 async function run() {
-  const prisma = new PrismaClient()
+  const prisma = createPrismaClient()
   const probeKey = `restart-check-${randomUUID()}`
   let probeId: string | undefined
 
@@ -52,7 +55,7 @@ async function run() {
       stdio: 'inherit',
     })
 
-    const prismaAfter = new PrismaClient()
+    const prismaAfter = createPrismaClient()
     try {
       await waitForDatabase(prismaAfter)
       const retrieved = await prismaAfter.schemaProbe.findUniqueOrThrow({

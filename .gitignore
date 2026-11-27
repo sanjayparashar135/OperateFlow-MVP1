@@ -38,6 +38,7 @@ Thumbs.db
 # Prisma
 server/prisma/*.db
 server/prisma/*.db-journal
+server/src/generated/
 
 # Test / temp
 tmp/

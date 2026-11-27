@@ -7,8 +7,9 @@ alwaysApply: false
 # Backend API Conventions
 
 ## Stack
-- Node.js, TypeScript, Fastify, Zod validation, Prisma, PostgreSQL.
+- Node.js, TypeScript, Fastify, Zod 4 validation, Prisma 7 with `@prisma/adapter-pg`, PostgreSQL.
 - Routes under `/api/v1/*`. Validate env with Zod at startup.
+- Prisma config lives in `server/prisma.config.ts`; generated client under `server/src/generated/`.
 
 ## Cross-cutting
 - Structured logging with request correlation IDs (`x-request-id`).

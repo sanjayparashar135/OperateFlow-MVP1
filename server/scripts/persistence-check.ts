@@ -4,10 +4,10 @@
  * Not exposed as a public HTTP API.
  */
 import { randomUUID } from 'node:crypto'
-import { PrismaClient } from '@prisma/client'
+import { createPrismaClient } from '../src/db/prisma.js'
 
 async function run() {
-  const prisma = new PrismaClient()
+  const prisma = createPrismaClient()
   const probeKey = `persistence-check-${randomUUID()}`
   let probeId: string | undefined
 

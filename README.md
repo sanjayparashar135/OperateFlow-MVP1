@@ -6,7 +6,7 @@ Build 1 provides the application shell, Fastify API, PostgreSQL persistence foun
 
 ## Prerequisites
 
-- Node.js 20+ (Node 24 verified)
+- Node.js 20.19+ (Node 24 verified; required by Prisma 7)
 - npm 10+
 - Docker Desktop running (for PostgreSQL)
 
@@ -61,3 +61,5 @@ npm run db:down
 - Development services bind to localhost only.
 - `.env` is Git-ignored; `.env.example` contains placeholders only.
 - Do not commit secrets.
+- Prisma Client is generated to `server/src/generated/` (Git-ignored). Run `npm run db:generate` after install.
+- Root `overrides.effect` pins a patched `effect@3.22.5` until Prisma ships a release that does so itself.

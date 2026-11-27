@@ -13,7 +13,8 @@ export interface BuildAppOptions {
 }
 
 export async function buildApp(options: BuildAppOptions) {
-  const prisma = options.prisma ?? createPrismaClient()
+  const prisma =
+    options.prisma ?? createPrismaClient(options.env.DATABASE_URL)
 
   const app = Fastify({
     logger: {

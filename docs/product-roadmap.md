@@ -49,7 +49,7 @@ Teams, Outlook, resource assignment, status follow-ups, RAG, embeddings, service
 |-------|--------|
 | Frontend | React, TypeScript, Vite, Tailwind CSS |
 | Backend | Node.js, TypeScript, Fastify, Zod |
-| Database | PostgreSQL, Prisma ORM and migrations, Docker local DB |
+| Database | PostgreSQL, Prisma ORM 7 (driver adapter) and migrations, Docker local DB |
 | Architecture | Modular monolith; clear FE / API / logic / persistence / adapter boundaries |
 | Future AI | OpenAI SDK, lightweight TypeScript orchestration, structured outputs, named agents |
 | Observability | Structured logging, correlation IDs, OpenTelemetry-compatible direction |
