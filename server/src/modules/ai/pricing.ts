@@ -2,6 +2,8 @@
  * Estimated OpenAI list pricing assumptions (USD per 1M tokens).
  * These are for OperateFlow demo cost estimates only — not provider invoices.
  * Update when model pricing changes. Conversion uses OPENAI_USD_TO_CAD.
+ *
+ * Source: https://developers.openai.com/api/docs/pricing (standard short-context rates).
  */
 export interface ModelPricing {
   inputPerMillionUsd: number
@@ -9,11 +11,37 @@ export interface ModelPricing {
   outputPerMillionUsd: number
 }
 
-/** Pricing snapshot date for documentation: 2026-03 (approximate public list rates). */
+/** Pricing snapshot date for documentation: 2026-11 (official public list rates). */
 export const PRICING_ASSUMPTIONS_NOTE =
   'Estimated CAD costs use configurable USD→CAD conversion and approximate public list rates; not OpenAI invoices.'
 
 const MODEL_PRICING: Record<string, ModelPricing> = {
+  'gpt-6-luna': {
+    inputPerMillionUsd: 0.1,
+    cachedInputPerMillionUsd: 0.01,
+    outputPerMillionUsd: 0.5,
+  },
+  'gpt-6.2-sol': {
+    inputPerMillionUsd: 2,
+    cachedInputPerMillionUsd: 0.1,
+    outputPerMillionUsd: 10,
+  },
+  'gpt-6.1-terra': {
+    inputPerMillionUsd: 1,
+    cachedInputPerMillionUsd: 0.05,
+    outputPerMillionUsd: 5,
+  },
+  'gpt-6.1-sol': {
+    inputPerMillionUsd: 2,
+    cachedInputPerMillionUsd: 0.1,
+    outputPerMillionUsd: 10,
+  },
+  'gpt-6-sol': {
+    inputPerMillionUsd: 2,
+    cachedInputPerMillionUsd: 0.2,
+    outputPerMillionUsd: 10,
+  },
+  // Retained for historical observability records only — not used as silent defaults.
   'gpt-4o-mini': {
     inputPerMillionUsd: 0.15,
     cachedInputPerMillionUsd: 0.075,
@@ -38,8 +66,10 @@ const MODEL_PRICING: Record<string, ModelPricing> = {
 
 export function getModelPricing(model: string): ModelPricing | null {
   if (MODEL_PRICING[model]) return MODEL_PRICING[model]!
-  const base = model.split('-').slice(0, 3).join('-')
-  return MODEL_PRICING[base] ?? null
+  // Prefer longest known prefix match (e.g. gpt-6.2-sol-2026-xx).
+  const known = Object.keys(MODEL_PRICING).sort((a, b) => b.length - a.length)
+  const match = known.find((key) => model === key || model.startsWith(`${key}-`))
+  return match ? MODEL_PRICING[match]! : null
 }
 
 export function estimateCostUsd(input: {

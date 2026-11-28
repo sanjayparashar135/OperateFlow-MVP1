@@ -11,13 +11,20 @@ import {
   getOrCreateConversation,
   listMessages,
 } from './conversation-service.js'
-import { processIntakeMessage } from './orchestrator.js'
+import {
+  processIntakeMessage,
+  processIntakeMessageEvents,
+} from './orchestrator.js'
 import { OpenAiNotConfiguredError } from './openai-client.js'
 import { PRICING_ASSUMPTIONS_NOTE } from './pricing.js'
 
 interface AiRoutesOptions {
   prisma: PrismaClient
   env: Env
+}
+
+function writeSse(raw: NodeJS.WritableStream, event: unknown) {
+  raw.write(`data: ${JSON.stringify(event)}\n\n`)
 }
 
 export const aiRoutes: FastifyPluginAsync<AiRoutesOptions> = async (
@@ -29,6 +36,8 @@ export const aiRoutes: FastifyPluginAsync<AiRoutesOptions> = async (
       configured: isOpenAiConfigured(options.env),
       primaryModel: options.env.OPENAI_PRIMARY_MODEL,
       classifierModel: options.env.OPENAI_CLASSIFIER_MODEL,
+      reasoningEffort: options.env.OPENAI_REASONING_EFFORT,
+      classifierReasoningEffort: options.env.OPENAI_CLASSIFIER_REASONING_EFFORT,
       pricingNote: PRICING_ASSUMPTIONS_NOTE,
       usdToCad: options.env.OPENAI_USD_TO_CAD,
       requestId: request.requestId,
@@ -65,6 +74,71 @@ export const aiRoutes: FastifyPluginAsync<AiRoutesOptions> = async (
         aiConfigured: isOpenAiConfigured(options.env),
         readOnly: intake.status !== 'DRAFT',
         requestId: request.requestId,
+      }
+    },
+  )
+
+  app.post(
+    '/api/v1/requests/:id/conversation/messages/stream',
+    { preHandler: [app.authenticate] },
+    async (request, reply) => {
+      const params = z.object({ id: z.string().min(1) }).parse(request.params)
+      const body = z
+        .object({
+          content: z.string().trim().min(1).max(8000),
+        })
+        .parse(request.body)
+
+      const intake = await options.prisma.intakeRequest.findUnique({
+        where: { id: params.id },
+      })
+      if (
+        !intake ||
+        intake.status !== 'DRAFT' ||
+        !canWriteDraft(request.user!, intake.requesterId)
+      ) {
+        return reply.status(404).send({
+          error: 'not_found',
+          message: 'Request not found',
+          requestId: request.requestId,
+        })
+      }
+
+      reply.hijack()
+      reply.raw.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Request-Id': request.requestId,
+      })
+
+      try {
+        for await (const event of processIntakeMessageEvents({
+          prisma: options.prisma,
+          env: options.env,
+          requestId: params.id,
+          userId: request.user!.id,
+          correlationId: request.requestId,
+          userMessage: body.content,
+        })) {
+          writeSse(reply.raw, event)
+          if (event.type === 'error' || event.type === 'assistant_done') {
+            break
+          }
+        }
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Streaming intake failed'
+        writeSse(reply.raw, {
+          type: 'error',
+          message,
+          code:
+            error instanceof OpenAiNotConfiguredError
+              ? 'openai_not_configured'
+              : 'stream_failure',
+        })
+      } finally {
+        reply.raw.end()
       }
     },
   )
@@ -117,32 +191,25 @@ export const aiRoutes: FastifyPluginAsync<AiRoutesOptions> = async (
           requestId: request.requestId,
         }
       } catch (error) {
-        if (
-          error &&
-          typeof error === 'object' &&
-          'assistantMessage' in error &&
-          error.assistantMessage
-        ) {
+        if (error instanceof OpenAiNotConfiguredError) {
+          return reply.status(503).send({
+            error: 'openai_not_configured',
+            message: error.message,
+            requestId: request.requestId,
+          })
+        }
+
+        if (error && typeof error === 'object' && 'statusCode' in error) {
           const err = error as {
             message: string
             statusCode?: number
             code?: string
-            assistantMessage: unknown
             traceId?: string
           }
           return reply.status(err.statusCode ?? 502).send({
             error: err.code ?? 'ai_error',
             message: err.message,
-            assistantMessage: err.assistantMessage,
             traceId: err.traceId,
-            requestId: request.requestId,
-          })
-        }
-
-        if (error instanceof OpenAiNotConfiguredError) {
-          return reply.status(503).send({
-            error: 'openai_not_configured',
-            message: error.message,
             requestId: request.requestId,
           })
         }

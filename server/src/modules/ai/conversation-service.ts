@@ -48,3 +48,43 @@ export async function appendMessage(
   })
   return message
 }
+
+/**
+ * Appends a user message, or reuses the latest one on retry when content matches.
+ * Removes a trailing failed assistant message so retry does not duplicate turns.
+ */
+export async function appendUserMessageForTurn(
+  prisma: PrismaClient,
+  conversationId: string,
+  content: string,
+) {
+  const recent = await prisma.intakeMessage.findMany({
+    where: { conversationId },
+    orderBy: { createdAt: 'desc' },
+    take: 2,
+  })
+  const latest = recent[0]
+  const previous = recent[1]
+
+  if (
+    latest?.role === 'ASSISTANT' &&
+    latest.metadata &&
+    typeof latest.metadata === 'object' &&
+    !Array.isArray(latest.metadata) &&
+    'errorCategory' in (latest.metadata as Record<string, unknown>) &&
+    previous?.role === 'USER' &&
+    previous.content === content
+  ) {
+    await prisma.intakeMessage.delete({ where: { id: latest.id } })
+    return previous
+  }
+
+  if (latest?.role === 'USER' && latest.content === content) {
+    return latest
+  }
+
+  return appendMessage(prisma, conversationId, {
+    role: 'USER',
+    content,
+  })
+}

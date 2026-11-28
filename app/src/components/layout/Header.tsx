@@ -163,7 +163,7 @@ export function Header({ sidebarOpen, onToggleSidebar }: HeaderProps) {
         <IconButton
           label={authMode === 'demo' ? 'Leave persona' : 'Sign out'}
           onClick={() => {
-            void logout().then(() => navigate('/login', { replace: true }))
+            void logout().then(() => navigate('/', { replace: true }))
           }}
         >
           <LogOut className="h-5 w-5" aria-hidden="true" />

@@ -334,3 +334,27 @@ export async function deleteFlow(
   })
   return recomputeCompleteness(prisma, requestId)
 }
+
+/** Delete a requester-owned draft only. Submitted requests are rejected. */
+export async function deleteDraftRequest(
+  prisma: PrismaClient,
+  input: { requestId: string; requesterId: string },
+) {
+  const existing = await prisma.intakeRequest.findUnique({
+    where: { id: input.requestId },
+    select: { id: true, status: true, requesterId: true, publicId: true },
+  })
+  if (!existing || existing.requesterId !== input.requesterId) {
+    throw Object.assign(new Error('Request not found'), { statusCode: 404 })
+  }
+  if (existing.status !== 'DRAFT') {
+    throw Object.assign(
+      new Error('Only draft requests can be discarded'),
+      { statusCode: 409, code: 'NOT_DRAFT' },
+    )
+  }
+
+  // Conversations/flows cascade. AI traces keep requestId nullable (SetNull).
+  await prisma.intakeRequest.delete({ where: { id: existing.id } })
+  return { deleted: true, publicId: existing.publicId }
+}

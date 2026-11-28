@@ -92,6 +92,9 @@ export function isFieldRequiredForCompleteness(
   projectValues: Record<string, unknown>,
   flow?: CompletenessFlow,
 ): boolean {
+  // System-managed fields (requestorName, requestDate, flowKey, etc.) are
+  // excluded from user-facing completeness progress.
+  if (field.systemManaged) return false
   if (!isFieldApplicable(field, projectValues, flow)) return false
   if (field.requiredMode === 'OPTIONAL') return false
   if (field.requiredMode === 'MANDATORY') return true

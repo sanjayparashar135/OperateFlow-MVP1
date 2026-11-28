@@ -41,6 +41,10 @@ export function LoginPage() {
       .finally(() => setPersonasLoading(false))
   }, [authMode, loadDemoPersonas])
 
+  if (!loading && authMode === 'demo') {
+    return <Navigate to="/" replace />
+  }
+
   if (!loading && user) {
     return <Navigate to="/dashboard" replace />
   }
@@ -150,7 +154,7 @@ export function LoginPage() {
             OperateFlow
           </h1>
           <p className="mt-2 text-sm text-of-ink-muted">
-            Sign in to coordinate OIC and OMFT delivery intake
+            Sign in to OperateFlow
           </p>
         </div>
 

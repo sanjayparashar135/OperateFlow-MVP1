@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+const reasoningEffortSchema = z.enum(['none', 'low', 'medium', 'high'])
+
 const envSchema = z
   .object({
     NODE_ENV: z
@@ -24,8 +26,10 @@ const envSchema = z
       .transform((value) => value === 'true'),
     AUTH_MODE: z.enum(['local', 'demo']).default('local'),
     OPENAI_API_KEY: z.string().optional().default(''),
-    OPENAI_PRIMARY_MODEL: z.string().default('gpt-4o-mini'),
-    OPENAI_CLASSIFIER_MODEL: z.string().default('gpt-4o-mini'),
+    OPENAI_PRIMARY_MODEL: z.string().default('gpt-6.2-sol'),
+    OPENAI_CLASSIFIER_MODEL: z.string().default('gpt-6-luna'),
+    OPENAI_REASONING_EFFORT: reasoningEffortSchema.default('low'),
+    OPENAI_CLASSIFIER_REASONING_EFFORT: reasoningEffortSchema.default('none'),
     OPENAI_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(1800),
     OPENAI_TIMEOUT_MS: z.coerce.number().int().positive().default(60000),
     OPENAI_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(2),
@@ -43,6 +47,7 @@ const envSchema = z
   })
 
 export type Env = z.infer<typeof envSchema>
+export type ReasoningEffort = z.infer<typeof reasoningEffortSchema>
 
 export function loadEnv(
   source: NodeJS.ProcessEnv = process.env,
@@ -66,4 +71,25 @@ export function parseCorsOrigins(raw: string): string[] {
 
 export function isOpenAiConfigured(env: Env): boolean {
   return Boolean(env.OPENAI_API_KEY && env.OPENAI_API_KEY.trim().length > 0)
+}
+
+/**
+ * Models that reject reasoning.effort=none (Responses API).
+ * Adjusts only the effort value — never silently switches models.
+ */
+export function resolveReasoningEffort(
+  model: string,
+  configured: ReasoningEffort,
+): ReasoningEffort {
+  const rejectsNone =
+    /^gpt-6\.2-sol/i.test(model) ||
+    /^gpt-6\.2-astra/i.test(model) ||
+    /^gpt-6-astra/i.test(model) ||
+    /^gpt-6\.1-sol/i.test(model) ||
+    /^gpt-6-sol/i.test(model)
+
+  if (rejectsNone && configured === 'none') {
+    return 'low'
+  }
+  return configured
 }

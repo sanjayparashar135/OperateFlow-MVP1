@@ -93,19 +93,25 @@ export function ObservabilityPage() {
   const [status, setStatus] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [apiOk, setApiOk] = useState<boolean | null>(null)
+  const [dbOk, setDbOk] = useState<boolean | null>(null)
 
   async function refreshList() {
     const params = new URLSearchParams()
     if (query.trim()) params.set('q', query.trim())
     if (status) params.set('status', status)
-    const [overviewRes, tracesRes] = await Promise.all([
+    const [overviewRes, tracesRes, healthRes, readyRes] = await Promise.all([
       apiRequest<{ overview: Overview }>('/api/v1/observability/overview'),
       apiRequest<{ traces: TraceListItem[] }>(
         `/api/v1/observability/traces?${params.toString()}`,
       ),
+      apiRequest<{ status: string }>('/api/v1/health'),
+      apiRequest<{ status: string; database: string }>('/api/v1/ready'),
     ])
     setOverview(overviewRes.overview)
     setTraces(tracesRes.traces)
+    setApiOk(healthRes.status === 'ok')
+    setDbOk(readyRes.status === 'ready' && readyRes.database === 'up')
   }
 
   useEffect(() => {
@@ -182,7 +188,7 @@ export function ObservabilityPage() {
     <div className="mx-auto w-full max-w-7xl space-y-6">
       <PageHeader
         title="Observability"
-        description="AI execution traces, token usage, and estimated CAD cost for Intelligent Intake."
+        description="AI execution traces, token usage, estimated CAD cost, and application health."
       />
 
       {error ? (
@@ -190,6 +196,21 @@ export function ObservabilityPage() {
           {error}
         </p>
       ) : null}
+
+      <Panel>
+        <PanelHeader
+          title="Application health"
+          description="Runtime connectivity for the OperateFlow API and database."
+        />
+        <div className="flex flex-wrap gap-2">
+          <Badge tone={apiOk ? 'success' : 'danger'}>
+            API {apiOk ? 'Healthy' : 'Down'}
+          </Badge>
+          <Badge tone={dbOk ? 'success' : 'danger'}>
+            Database {dbOk ? 'Ready' : 'Down'}
+          </Badge>
+        </div>
+      </Panel>
 
       {overview ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

@@ -17,7 +17,8 @@
     "persistence:restart": "dotenv -e ../.env -- tsx scripts/persistence-restart-check.ts",
     "seed:dev-users": "dotenv -e ../.env -- tsx scripts/seed-dev-users.ts",
     "seed:demo-personas": "dotenv -e ../.env -- tsx scripts/seed-demo-personas.ts",
-    "ai:smoke": "dotenv -e ../.env -- tsx scripts/ai-smoke.ts"
+    "ai:smoke": "dotenv -e ../.env -- tsx scripts/ai-smoke.ts",
+    "ai:live-eval": "dotenv -e ../.env -- tsx scripts/ai-intake-live-eval.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
@@ -38,6 +39,7 @@
     "dotenv": "^17.2.3",
     "dotenv-cli": "^10.0.0",
     "pino-pretty": "^13.1.2",
+    "playwright": "^1.65.1",
     "prisma": "7.10.1",
     "tsx": "^4.23.15",
     "typescript": "~5.9.3",

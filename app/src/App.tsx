@@ -7,6 +7,7 @@ import { ArchitectRequestPage } from './pages/ArchitectRequestPage'
 import { ArchitectWorkbenchPage } from './pages/ArchitectWorkbenchPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { IntakePage } from './pages/IntakePage'
+import { LandingPage } from './pages/LandingPage'
 import { LoginPage } from './pages/LoginPage'
 import { ObservabilityPage } from './pages/ObservabilityPage'
 import { RequestDetailPage } from './pages/RequestDetailPage'
@@ -16,10 +17,10 @@ function App() {
   return (
     <AuthProvider>
       <Routes>
+        <Route path="/" element={<LandingPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route element={<RequireAuth />}>
           <Route element={<AppShell />}>
-            <Route index element={<Navigate to="/dashboard" replace />} />
             <Route path="dashboard" element={<DashboardPage />} />
             <Route path="intake" element={<IntakePage />} />
             <Route path="intake/:requestId" element={<IntakePage />} />

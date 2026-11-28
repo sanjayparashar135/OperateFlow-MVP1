@@ -35,6 +35,47 @@ const fields: CompletenessField[] = [
 ]
 
 describe('calculateCompleteness', () => {
+  it('excludes system-managed fields so empty intake is 0%', () => {
+    const withSystem: CompletenessField[] = [
+      ...fields,
+      {
+        fieldKey: 'requestorName',
+        scope: 'PROJECT',
+        platform: null,
+        requestType: null,
+        requiredMode: 'MANDATORY',
+        condition: null,
+        systemManaged: true,
+        dataType: 'STRING',
+      },
+      {
+        fieldKey: 'requestDate',
+        scope: 'PROJECT',
+        platform: null,
+        requestType: null,
+        requiredMode: 'MANDATORY',
+        condition: null,
+        systemManaged: true,
+        dataType: 'DATE',
+      },
+    ]
+    const result = calculateCompleteness({
+      fields: withSystem,
+      projectValues: {
+        requestorName: 'Demo User',
+        requestDate: '2026-11-27',
+      },
+      flows: [],
+    })
+    expect(result.percent).toBe(0)
+    expect(
+      result.missing.some((item) => item.fieldKey === 'requestorName'),
+    ).toBe(false)
+    expect(result.missing.some((item) => item.fieldKey === 'projectName')).toBe(
+      true,
+    )
+  })
+
   it('never returns 100% when there are zero flows', () => {
     const result = calculateCompleteness({
       fields,

@@ -114,7 +114,7 @@ const projectFields: TemplateFieldDef[] = [
     groupKey: 'general',
     label: 'Business Priority Driver',
     dataType: 'STRING',
-    requiredMode: 'MANDATORY',
+    requiredMode: 'OPTIONAL',
     displayOrder: 80,
     aiGuidance:
       'e.g. Regulatory / Operational Efficiency / Automation / Customer Impact / Risk Mitigation',
@@ -157,9 +157,10 @@ const projectFields: TemplateFieldDef[] = [
     groupKey: 'stakeholders',
     label: 'Business Owner / Data Owner',
     dataType: 'STRING',
-    requiredMode: 'MANDATORY',
+    requiredMode: 'OPTIONAL',
     displayOrder: 200,
-    aiGuidance: 'Name of domain SME for business context',
+    aiGuidance:
+      'Optional. Name of domain SME for business context. Not required when the functional contact can clarify business needs.',
   },
   {
     fieldKey: 'functionalContact',
@@ -169,7 +170,8 @@ const projectFields: TemplateFieldDef[] = [
     dataType: 'STRING',
     requiredMode: 'MANDATORY',
     displayOrder: 210,
-    aiGuidance: 'Name and email of functional SME',
+    aiGuidance:
+      'Name and email of the person who can clarify business requirements for architect assessment',
   },
   {
     fieldKey: 'domainTeamContact',
@@ -251,7 +253,8 @@ const flowCommonFields: TemplateFieldDef[] = [
     dataType: 'TEXT',
     requiredMode: 'MANDATORY',
     displayOrder: 50,
-    aiGuidance: 'Describe how success will be verified for this flow',
+    aiGuidance:
+      'Concise success checks for architect assessment. AI may propose these from supplied facts for requester confirmation; do not invent unsupported technical commitments.',
   },
   {
     fieldKey: 'notes',
@@ -274,7 +277,7 @@ const oicNewFields: TemplateFieldDef[] = [
     groupKey: 'oic_new',
     label: 'Business Process Context',
     dataType: 'TEXT',
-    requiredMode: 'MANDATORY',
+    requiredMode: 'OPTIONAL',
     displayOrder: 100,
     aiGuidance: "Describe the business process supported (e.g., 'Work Order Dispatch')",
   },
@@ -284,7 +287,7 @@ const oicNewFields: TemplateFieldDef[] = [
     platform: 'OIC',
     requestType: 'NEW',
     groupKey: 'oic_new',
-    label: 'Integration Logic',
+    label: 'Integration Logic / Expected Behavior',
     dataType: 'TEXT',
     requiredMode: 'MANDATORY',
     displayOrder: 110,
@@ -307,9 +310,9 @@ const oicNewFields: TemplateFieldDef[] = [
       'File-Based',
       'Other',
     ],
-    requiredMode: 'MANDATORY',
+    requiredMode: 'OPTIONAL',
     displayOrder: 120,
-    aiGuidance: 'Choose one or more service types',
+    aiGuidance: 'Choose one or more service types when known',
   },
   {
     fieldKey: 'triggerMechanism',
@@ -317,7 +320,7 @@ const oicNewFields: TemplateFieldDef[] = [
     platform: 'OIC',
     requestType: 'NEW',
     groupKey: 'oic_new',
-    label: 'Trigger Mechanism',
+    label: 'Trigger Mechanism / Frequency',
     dataType: 'STRING',
     requiredMode: 'MANDATORY',
     displayOrder: 130,
@@ -325,28 +328,28 @@ const oicNewFields: TemplateFieldDef[] = [
       'Examples: Scheduled, Event Driven, Message Queue/Topic, File Arrival, API Invocation, Manual Trigger',
   },
   {
-    fieldKey: 'consumerSystems',
-    scope: 'FLOW',
-    platform: 'OIC',
-    requestType: 'NEW',
-    groupKey: 'oic_new',
-    label: 'Consumer System(s)',
-    dataType: 'TEXT',
-    requiredMode: 'MANDATORY',
-    displayOrder: 140,
-    aiGuidance: 'List systems consuming the integration (e.g., Maximo)',
-  },
-  {
     fieldKey: 'providerSystems',
     scope: 'FLOW',
     platform: 'OIC',
     requestType: 'NEW',
     groupKey: 'oic_new',
-    label: 'Provider System(s)',
+    label: 'Source / Provider System(s)',
+    dataType: 'TEXT',
+    requiredMode: 'MANDATORY',
+    displayOrder: 140,
+    aiGuidance: 'Source system(s) providing data (e.g., Maximo, HCM)',
+  },
+  {
+    fieldKey: 'consumerSystems',
+    scope: 'FLOW',
+    platform: 'OIC',
+    requestType: 'NEW',
+    groupKey: 'oic_new',
+    label: 'Target / Consumer System(s)',
     dataType: 'TEXT',
     requiredMode: 'MANDATORY',
     displayOrder: 150,
-    aiGuidance: 'List systems providing data (e.g., HCM, ERP)',
+    aiGuidance: 'Target system(s) consuming the integration (e.g., Oracle ERP)',
   },
   {
     fieldKey: 'dataElements',
@@ -356,7 +359,7 @@ const oicNewFields: TemplateFieldDef[] = [
     groupKey: 'oic_new',
     label: 'Data Elements',
     dataType: 'TEXT',
-    requiredMode: 'MANDATORY',
+    requiredMode: 'OPTIONAL',
     displayOrder: 160,
     aiGuidance: 'List key fields or describe sample payload structure. Do not paste secrets.',
   },
@@ -472,12 +475,12 @@ const omftNewFields: TemplateFieldDef[] = [
     platform: 'OMFT',
     requestType: 'NEW',
     groupKey: 'omft_new',
-    label: 'Source System Type & Connection Details',
+    label: 'Source',
     dataType: 'TEXT',
     requiredMode: 'MANDATORY',
     displayOrder: 100,
     aiGuidance:
-      'e.g., sFTP host and port. Do not enter passwords, private keys, or secrets.',
+      'Source system type and connection details (e.g., sFTP host and port). Do not enter passwords, private keys, or secrets.',
   },
   {
     fieldKey: 'targetConnectionDetails',
@@ -485,12 +488,12 @@ const omftNewFields: TemplateFieldDef[] = [
     platform: 'OMFT',
     requestType: 'NEW',
     groupKey: 'omft_new',
-    label: 'Target System Type & Connection Details',
+    label: 'Destination',
     dataType: 'TEXT',
     requiredMode: 'MANDATORY',
     displayOrder: 110,
     aiGuidance:
-      'e.g., Object Store bucket name. Do not enter passwords, private keys, or secrets.',
+      'Destination system type and connection details (e.g., Object Store bucket name). Do not enter passwords, private keys, or secrets.',
   },
   {
     fieldKey: 'filePattern',
@@ -498,7 +501,7 @@ const omftNewFields: TemplateFieldDef[] = [
     platform: 'OMFT',
     requestType: 'NEW',
     groupKey: 'omft_new',
-    label: 'File Pattern for Polling',
+    label: 'File Details / File Pattern',
     dataType: 'STRING',
     requiredMode: 'MANDATORY',
     displayOrder: 120,
@@ -510,7 +513,7 @@ const omftNewFields: TemplateFieldDef[] = [
     platform: 'OMFT',
     requestType: 'NEW',
     groupKey: 'omft_new',
-    label: 'File Polling Frequency',
+    label: 'Transfer Frequency',
     dataType: 'STRING',
     requiredMode: 'MANDATORY',
     displayOrder: 130,
@@ -524,7 +527,7 @@ const omftNewFields: TemplateFieldDef[] = [
     groupKey: 'omft_new',
     label: 'Security Requirements',
     dataType: 'TEXT',
-    requiredMode: 'MANDATORY',
+    requiredMode: 'OPTIONAL',
     displayOrder: 140,
     aiGuidance: 'e.g., SSH key required, IP whitelisting. Do not paste private keys.',
   },
@@ -537,9 +540,9 @@ const omftNewFields: TemplateFieldDef[] = [
     label: 'Encryption Required',
     dataType: 'ENUM',
     allowedValues: ['Yes', 'No'],
-    requiredMode: 'MANDATORY',
+    requiredMode: 'OPTIONAL',
     displayOrder: 150,
-    aiGuidance: 'Indicate whether file encryption is required',
+    aiGuidance: 'Indicate whether file encryption is required when known',
   },
   {
     fieldKey: 'encryptionType',
@@ -671,6 +674,9 @@ const omftEnhancementFields: TemplateFieldDef[] = [
 export const TEMPLATE_KEY = 'oic-omft-intake'
 export const TEMPLATE_NAME = 'OIC & OMFT Integration Intake'
 
+/** Bumped when published field required-modes/labels change for new drafts. */
+export const TEMPLATE_DEFINITION_REVISION = 2
+
 export function getTemplateFieldDefinitions(): TemplateFieldDef[] {
   return [
     ...projectFields,
@@ -680,4 +686,33 @@ export function getTemplateFieldDefinitions(): TemplateFieldDef[] {
     ...omftNewFields,
     ...omftEnhancementFields,
   ]
+}
+
+export function countMandatoryTemplateFields(
+  defs: TemplateFieldDef[] = getTemplateFieldDefinitions(),
+): { mandatory: number; conditional: number; totalRequired: number } {
+  const mandatory = defs.filter((field) => field.requiredMode === 'MANDATORY').length
+  const conditional = defs.filter(
+    (field) => field.requiredMode === 'CONDITIONAL',
+  ).length
+  return { mandatory, conditional, totalRequired: mandatory + conditional }
+}
+
+export function templateDefinitionFingerprint(
+  defs: TemplateFieldDef[] = getTemplateFieldDefinitions(),
+): string {
+  return defs
+    .map(
+      (field) =>
+        [
+          field.fieldKey,
+          field.scope,
+          field.platform ?? '',
+          field.requestType ?? '',
+          field.requiredMode,
+          field.label,
+        ].join(':'),
+    )
+    .sort()
+    .join('|')
 }

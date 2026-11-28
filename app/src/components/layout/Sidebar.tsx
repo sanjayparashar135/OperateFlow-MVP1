@@ -36,7 +36,7 @@ export function Sidebar({ open, onNavigate }: SidebarProps) {
               OperateFlow
             </p>
             <p className="truncate text-xs text-of-ink-muted">
-              Delivery coordination
+              AI-Powered Delivery Coordination
             </p>
           </div>
         </Link>
@@ -85,10 +85,10 @@ export function Sidebar({ open, onNavigate }: SidebarProps) {
 
       <div className="border-t border-of-border px-5 py-4">
         <p className="text-xs font-medium text-of-ink-secondary">
-          OperateFlow MVP
+          OperateFlow
         </p>
         <p className="mt-1 text-xs leading-relaxed text-of-ink-muted">
-          OIC &amp; OMFT delivery foundation
+          AI-Powered Delivery Coordination
         </p>
       </div>
     </aside>

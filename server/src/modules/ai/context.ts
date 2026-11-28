@@ -4,6 +4,8 @@ import {
   isFieldRequiredForCompleteness,
   type CompletenessField,
 } from '../intake/completeness.js'
+import { loadPendingFlowDiscoveries } from './pending-flows.js'
+import type { PendingFlowDiscovery } from './schemas.js'
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -12,7 +14,8 @@ function asRecord(value: unknown): Record<string, unknown> {
   return {}
 }
 
-const MAX_HISTORY_MESSAGES = 12
+/** Prefer full conversation history for normal demos; hard cap for exceptional cases. */
+const MAX_HISTORY_MESSAGES = 40
 
 export async function loadIntakeAiContext(
   prisma: PrismaClient,
@@ -111,7 +114,12 @@ export async function loadIntakeAiContext(
       role: message.role,
       content: message.content,
       createdAt: message.createdAt.toISOString(),
+      metadata: message.metadata,
     }))
+
+  const pendingFlowDiscoveries = loadPendingFlowDiscoveries(
+    request.conversations[0]?.messages ?? [],
+  )
 
   return {
     request: {
@@ -122,33 +130,217 @@ export async function loadIntakeAiContext(
       completenessPercent: request.completenessPercent,
       projectValues,
       flows: flowViews,
+      // Included so SSE draft_update / assistant_done never omit schema fields
+      // (frontend remount/summary would otherwise crash on missing template).
+      template: {
+        version: request.template.version,
+        fields: request.template.fields.map((field) => ({
+          fieldKey: field.fieldKey,
+          label: field.label,
+          scope: field.scope,
+          platform: field.platform,
+          requestType: field.requestType,
+          requiredMode: field.requiredMode,
+          condition: field.condition,
+          dataType: field.dataType,
+          allowedValues: field.allowedValues,
+          systemManaged: field.systemManaged,
+          displayOrder: field.displayOrder,
+          aiGuidance: field.aiGuidance,
+          exampleText: field.exampleText,
+        })),
+      },
     },
     templateGuidance,
     missingRequired,
     history,
+    pendingFlowDiscoveries,
     conversationId: request.conversations[0]?.id ?? null,
   }
 }
 
-export function buildDynamicContextPayload(context: Awaited<
-  ReturnType<typeof loadIntakeAiContext>
->) {
+export type IntakeAiContext = Awaited<ReturnType<typeof loadIntakeAiContext>>
+
+type TemplateFieldGuidance = IntakeAiContext['templateGuidance'][number]
+
+function knownPlatformRequestTypes(
+  flows: IntakeAiContext['request']['flows'],
+  pending: PendingFlowDiscovery[],
+): Array<{ platform: 'OIC' | 'OMFT'; requestType: 'NEW' | 'ENHANCEMENT' }> {
+  const pairs = new Map<string, { platform: 'OIC' | 'OMFT'; requestType: 'NEW' | 'ENHANCEMENT' }>()
+  for (const flow of flows) {
+    pairs.set(`${flow.platform}:${flow.requestType}`, {
+      platform: flow.platform,
+      requestType: flow.requestType,
+    })
+  }
+  for (const item of pending) {
+    if (item.platform && item.requestType) {
+      pairs.set(`${item.platform}:${item.requestType}`, {
+        platform: item.platform,
+        requestType: item.requestType,
+      })
+    }
+  }
+  return [...pairs.values()]
+}
+
+/**
+ * Include project fields always. Include platform-specific flow branches only
+ * when that platform/requestType is known. When unknown, omit bulky branches.
+ */
+export function selectRelevantTemplateFields(
+  fields: TemplateFieldGuidance[],
+  flows: IntakeAiContext['request']['flows'],
+  pending: PendingFlowDiscovery[],
+): TemplateFieldGuidance[] {
+  const known = knownPlatformRequestTypes(flows, pending)
+  const platformKnown = known.length > 0
+
+  return fields.filter((field) => {
+    if (field.scope === 'PROJECT') return true
+    if (!field.platform && !field.requestType) return true
+    if (!platformKnown) {
+      return false
+    }
+    return known.some((pair) => {
+      if (field.platform && field.platform !== pair.platform) return false
+      if (field.requestType && field.requestType !== pair.requestType) {
+        return false
+      }
+      return true
+    })
+  })
+}
+
+function draftSummary(context: IntakeAiContext) {
   return {
-    draft: {
+    publicId: context.request.publicId,
+    contentRevision: context.request.contentRevision,
+    completenessPercent: context.request.completenessPercent,
+    projectValues: context.request.projectValues,
+    flows: context.request.flows.map((flow) => ({
+      flowKey: flow.flowKey,
+      name: flow.name,
+      platform: flow.platform,
+      requestType: flow.requestType,
+      values: flow.values,
+    })),
+  }
+}
+
+function recentConversation(context: IntakeAiContext) {
+  return context.history.map((message) => ({
+    role: message.role,
+    content: message.content,
+    createdAt: message.createdAt,
+  }))
+}
+
+/** Minimal classifier context — no intake template catalog. */
+export function buildClassifierContextPayload(context: IntakeAiContext) {
+  return {
+    draftSummary: {
       publicId: context.request.publicId,
-      contentRevision: context.request.contentRevision,
-      completenessPercent: context.request.completenessPercent,
-      projectValues: context.request.projectValues,
       flows: context.request.flows.map((flow) => ({
         flowKey: flow.flowKey,
         name: flow.name,
         platform: flow.platform,
         requestType: flow.requestType,
-        values: flow.values,
       })),
+      projectKeys: Object.keys(context.request.projectValues),
+      pendingFlowCount: context.pendingFlowDiscoveries.length,
     },
-    missingRequired: context.missingRequired,
-    templateFields: context.templateGuidance,
-    recentConversation: context.history,
+    recentConversation: recentConversation(context).slice(-4),
   }
+}
+
+/**
+ * Full IntelligentIntakeAgent turn context.
+ * Stable template guidance first; dynamic draft/history after (prompt-cache friendly).
+ */
+export function buildIntelligentIntakeContextPayload(
+  context: IntakeAiContext,
+) {
+  const templateFields = selectRelevantTemplateFields(
+    context.templateGuidance,
+    context.request.flows,
+    context.pendingFlowDiscoveries,
+  )
+
+  return {
+    intakeTemplate: {
+      version: context.request.templateVersion,
+      fields: templateFields,
+      fieldMappingHints: {
+        projectName: 'official project title',
+        valueStatement: 'business value / why this matters',
+        providerSystems: 'OIC NEW source/provider systems',
+        consumerSystems: 'OIC NEW target/consumer systems',
+        businessProcessContext: 'OIC NEW business process / problem context',
+        sourceConnectionDetails: 'OMFT NEW source system',
+        targetConnectionDetails: 'OMFT NEW target system',
+      },
+      architectOnlyFieldKeysAvoidAsking: [
+        'authenticationMethod',
+        'errorHandling',
+        'dataTransformation',
+        'dataElements',
+        'volumetry',
+        'monitoringRequirement',
+        'securityRequirements',
+        'technicalContact',
+      ],
+    },
+    currentFormState: draftSummary(context),
+    unresolvedDiscoveries: context.pendingFlowDiscoveries,
+    missingRequired: context.missingRequired,
+    conversationHistory: recentConversation(context),
+  }
+}
+
+/** @deprecated Prefer buildIntelligentIntakeContextPayload */
+export function buildExtractionContextPayload(context: IntakeAiContext) {
+  const payload = buildIntelligentIntakeContextPayload(context)
+  return {
+    draft: payload.currentFormState,
+    pendingFlowDiscoveries: payload.unresolvedDiscoveries,
+    missingRequired: payload.missingRequired,
+    templateFields: payload.intakeTemplate.fields,
+    fieldMappingHints: payload.intakeTemplate.fieldMappingHints,
+    recentConversation: payload.conversationHistory.slice(-8),
+  }
+}
+
+/** @deprecated Prefer buildIntelligentIntakeContextPayload */
+export function buildConversationContextPayload(context: IntakeAiContext) {
+  const capturedProjectKeys = Object.entries(context.request.projectValues)
+    .filter(([, value]) => {
+      if (value === null || value === undefined) return false
+      if (typeof value === 'string') return value.trim().length > 0
+      if (Array.isArray(value)) return value.length > 0
+      return true
+    })
+    .map(([key]) => key)
+
+  return {
+    draft: draftSummary(context),
+    pendingFlowDiscoveries: context.pendingFlowDiscoveries,
+    missingRequired: context.missingRequired.slice(0, 12),
+    capturedProjectKeys,
+    recentConversation: recentConversation(context).slice(-8),
+    guidance: {
+      askAtMostTwoQuestions: true,
+      prioritizePlatformAndRequestType:
+        context.request.flows.length === 0 &&
+        context.pendingFlowDiscoveries.some(
+          (item) => !item.platform || !item.requestType,
+        ),
+    },
+  }
+}
+
+/** @deprecated Prefer buildIntelligentIntakeContextPayload */
+export function buildDynamicContextPayload(context: IntakeAiContext) {
+  return buildExtractionContextPayload(context)
 }

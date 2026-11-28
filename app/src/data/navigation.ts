@@ -46,7 +46,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: 'Intelligent Intake',
     title: 'Intelligent Intake',
     description:
-      'Guided intake for OIC and OMFT integration projects with human confirmation.',
+      'Guided conversational intake for integration delivery requests.',
     icon: MessageSquarePlus,
     available: true,
     visible: (permissions) => Boolean(permissions?.canCreateDraft),

@@ -6,7 +6,9 @@ alwaysApply: true
 # OperateFlow — Project Foundations
 
 ## Product
-- OperateFlow is an AI-powered enterprise delivery coordination platform for OIC and OMFT integrations.
+- OperateFlow is an AI-Powered Delivery Coordination Platform — product branding and business-facing copy represent the full product vision, not MVP implementation limits.
+- OIC and OMFT remain the supported intake technologies; keep that functional scope. Use technology-specific terms only where functionally relevant.
+- Avoid exposing internal implementation details or robotic/developer-oriented language in business-facing interfaces.
 - Treat `docs/product-roadmap.md` as the product direction reference.
 - Implement only the approved build scope. Do not implement future roadmap items without approval.
 - Prefer reuse of existing UI components and design tokens over redevelopment.
@@ -25,14 +27,29 @@ alwaysApply: true
 - Enterprise SSO, MFA, public registration, and password recovery remain deferred.
 - Enforce authorization on the server for every protected endpoint. Persona switching must establish a real server session.
 
-## AI (Build 3)
+## AI (Build 3+)
 - Real OpenAI LLM calls via the official Node.js SDK Responses API are approved for Intelligent Intake.
-- Keep credentials and LLM calls server-side. Use configurable models/token limits/timeouts/retries.
-- Lightweight TypeScript orchestration with named, traceable operations — not autonomous agents.
+- Keep credentials and LLM calls server-side. Use configurable models, reasoning effort, token limits, timeouts, and retries.
+- Default models: `OPENAI_CLASSIFIER_MODEL=gpt-6-luna`, `OPENAI_PRIMARY_MODEL=gpt-6.2-sol`. Do not silently fall back to GPT-4o-mini.
+- Intelligent Intake uses two logical LLM agents only: IntentClassificationAgent and IntelligentIntakeAgent. EstimationAnalysisAgent remains separate.
+- Lightweight TypeScript orchestration with named, traceable operations — not autonomous multi-agent frameworks.
+- Centralized versioned runtime system prompt for IntelligentIntakeAgent; the published DB intake template remains authoritative for fields/rules/allowed values.
+- Prefer one substantive IntelligentIntakeAgent call per requirement-related turn; stream conversational text without exposing raw JSON.
 - Template definitions remain the authoritative intake schema; never invent client-specific technical facts.
-- AI draft updates must pass existing validation/authorization services. Completeness stays deterministic.
+- AI draft updates must pass existing validation/authorization services. Completeness and submission readiness stay deterministic.
 - Persist conversations and AI traces/spans in PostgreSQL. Observability costs are estimated CAD, not invoices.
 - No LangChain, LangGraph, embeddings, vector databases, or RAG unless explicitly approved later.
+
+## Intelligent Intake product boundary
+- Intelligent Intake is a business requirements-gathering assistant, not a Solution Architect.
+- Gather WHAT the business needs for architectural assessment; do not design HOW the solution is implemented.
+- Do not routinely ask requesters for data mappings, transformation rules, authentication methods, error handling, retries, logging/monitoring, or technical architecture.
+- Capture voluntarily supplied technical details in optional fields; if deferred, acknowledge once and do not repeatedly re-ask.
+- Follow-up questions and clickable options come from IntelligentIntakeAgent in one coherent structured contract (max one or two related questions per turn; options must belong to those questions).
+- Never invent platform, request type, priority, functional contact, schedule, or other business facts.
+- `requestorName` is system-managed signed-in identity and is not the functional contact unless the requester explicitly says so.
+- Intelligent Intake exists to accelerate requirements gathering and submission. Stop gathering once sufficient business requirements are captured. Prefer a short successful intake over an exhaustive conversation. Solutioning belongs to the Solution Architect.
+- Contextual acknowledgements such as "looks good" are confirmations, not technical review requests, unless the user explicitly asks for a review.
 
 ## Scope discipline
 - No Teams/Outlook, Jira/ServiceNow ticket creation, or final intake submission until approved (Build 4+).

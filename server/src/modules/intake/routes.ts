@@ -12,6 +12,7 @@ import { calculateCompleteness } from './completeness.js'
 import {
   addFlow,
   createDraftRequest,
+  deleteDraftRequest,
   deleteFlow,
   recomputeCompleteness,
   updateFlow,
@@ -238,6 +239,49 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
         estimationCategories: ESTIMATION_CATEGORIES,
         readOnly: item.status !== 'DRAFT',
         requestId: request.requestId,
+      }
+    },
+  )
+
+  app.delete(
+    '/api/v1/requests/:id',
+    { preHandler: [app.authenticate] },
+    async (request, reply) => {
+      const params = z.object({ id: z.string().min(1) }).parse(request.params)
+      const existing = await options.prisma.intakeRequest.findUnique({
+        where: { id: params.id },
+        select: { id: true, status: true, requesterId: true },
+      })
+      if (
+        !existing ||
+        !canWriteDraft(request.user!, existing.requesterId)
+      ) {
+        return reply.status(404).send({
+          error: 'not_found',
+          message: 'Request not found',
+          requestId: request.requestId,
+        })
+      }
+      try {
+        const result = await deleteDraftRequest(options.prisma, {
+          requestId: params.id,
+          requesterId: request.user!.id,
+        })
+        return { ...result, requestId: request.requestId }
+      } catch (error) {
+        const err = error as {
+          statusCode?: number
+          message?: string
+          code?: string
+        }
+        if (err.statusCode) {
+          return reply.status(err.statusCode).send({
+            error: err.code ?? 'delete_failed',
+            message: err.message,
+            requestId: request.requestId,
+          })
+        }
+        throw error
       }
     },
   )

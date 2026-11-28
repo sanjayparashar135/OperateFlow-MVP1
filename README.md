@@ -44,7 +44,8 @@ npm run dev:server
 npm run dev:app
 ```
 
-- UI: http://127.0.0.1:5173/
+- Product landing: http://127.0.0.1:5173/
+- Choose a persona → **Enter Workspace** → dashboard at `/dashboard`
 - Select **Requester** for Intelligent Intake and submission
 - Select **Solution Architect** for Architect Workbench / estimation
 - Select **Project Manager** / **Developer** for submitted request visibility
@@ -53,28 +54,30 @@ npm run dev:app
 
 ### Browser walkthrough (complete business scenario)
 
-1. Sign in as **Requester** → Intelligent Intake → complete project + at least one OIC/OMFT flow (chat and/or form).
-2. Open **Review & submit** → confirm completeness → **Confirm submission**.
-3. Note generated ServiceNow (`RITM…`) and Jira (`OF-…`) identifiers (clickable simulated records).
-4. Switch to **Solution Architect** → Architect Workbench → open the submitted project.
-5. Assess each flow: solution approach, notes, five-category hours. Optionally **Generate AI Estimate** when ≥5 comparable finalized Jira records exist.
+1. Open the landing page → choose **Requester** → Enter Workspace.
+2. **New Request** → conversation-first Intelligent Intake (draft is created only after the first real message or edit).
+3. Complete project + at least one OIC/OMFT flow → **Review & Submit** → confirm.
+4. Note generated ServiceNow (`RITM…`) and Jira (`OF-…`) identifiers (clickable simulated records).
+5. Switch to **Solution Architect** → Architect Workbench → assess each flow; optionally **Generate AI Estimate** when ≥5 comparable finalized Jira records exist.
 6. **Finalize Estimate** per flow → project status moves to Partially Estimated / Estimation Complete.
 7. Switch to **Project Manager** or **Requester** → Requests / Dashboard to view linked IDs and totals.
-8. As **Development Lead** → Observability → filter workflow `estimation_analysis` or `intelligent_intake_turn`.
+8. As **Development Lead** → Observability → application health + AI traces (`estimation_analysis` / `intelligent_intake_turn`).
 
 ### OpenAI configuration
 
 | Variable | Purpose | Default |
 |----------|---------|---------|
 | `OPENAI_API_KEY` | Server-side OpenAI credentials | _(empty)_ |
-| `OPENAI_PRIMARY_MODEL` | Intake + Estimation Analysis Agent | `gpt-4o-mini` |
-| `OPENAI_CLASSIFIER_MODEL` | Intent classification | `gpt-4o-mini` |
+| `OPENAI_PRIMARY_MODEL` | IntelligentIntakeAgent + Estimation Analysis Agent | `gpt-6.2-sol` |
+| `OPENAI_CLASSIFIER_MODEL` | IntentClassificationAgent | `gpt-6-luna` |
+| `OPENAI_REASONING_EFFORT` | Primary-model reasoning effort | `low` |
+| `OPENAI_CLASSIFIER_REASONING_EFFORT` | Classifier reasoning effort | `none` |
 | `OPENAI_MAX_OUTPUT_TOKENS` | Max output tokens per call | `1800` |
 | `OPENAI_TIMEOUT_MS` | Request timeout | `60000` |
 | `OPENAI_MAX_RETRIES` | SDK retries | `2` |
 | `OPENAI_USD_TO_CAD` | Estimated cost display conversion | `1.39` |
 
-Uses the official OpenAI Node.js SDK **Responses API** with structured outputs. All LLM calls are server-side. If the API key is missing, intake forms and manual architect estimation remain usable; AI endpoints return a clear configuration error.
+Uses the official OpenAI Node.js SDK **Responses API** with structured outputs. Intelligent Intake uses two logical LLM agents (`IntentClassificationAgent`, `IntelligentIntakeAgent`) plus deterministic validation/persistence. All LLM calls are server-side. If the API key is missing, intake forms and manual architect estimation remain usable; AI endpoints return a clear configuration error. Model selection does not silently fall back to GPT-4o-mini.
 
 Observability CAD costs are **estimates** from configurable list-price assumptions — not OpenAI invoices.
 
@@ -106,10 +109,11 @@ npm audit
 npm audit --omit=dev
 ```
 
-Optional bounded live smoke (requires `OPENAI_API_KEY`):
+Optional bounded live smoke / intake evaluation (requires `OPENAI_API_KEY`):
 
 ```bash
 npm run ai:smoke -w server
+npm run ai:live-eval -w server
 ```
 
 ## Notes
