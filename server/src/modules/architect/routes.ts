@@ -42,8 +42,8 @@ export const architectRoutes: FastifyPluginAsync<
       const query = z
         .object({
           q: z.string().optional(),
-          platform: z.enum(['OIC', 'OMFT']).optional(),
-          requestType: z.enum(['NEW', 'ENHANCEMENT']).optional(),
+          platform: z.enum(['OIC', 'OMFT', 'UNKNOWN']).optional(),
+          requestType: z.enum(['NEW', 'ENHANCEMENT', 'UNKNOWN']).optional(),
           status: z.string().optional(),
         })
         .parse(request.query)

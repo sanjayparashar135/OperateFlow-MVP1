@@ -9,7 +9,7 @@ export function formatRoleLabel(role: AuthUser['role']): string {
     case 'PROJECT_MANAGER':
       return 'Project Manager'
     case 'ADMINISTRATOR':
-      return 'Administrator'
+      return 'OperateFlow Administrator'
     case 'DEVELOPMENT_LEAD':
       return 'Development Lead'
     case 'DEVELOPER':

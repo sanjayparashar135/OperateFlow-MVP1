@@ -72,6 +72,21 @@ export function getModelPricing(model: string): ModelPricing | null {
   return match ? MODEL_PRICING[match]! : null
 }
 
+/** Snapshot of pricing assumptions used for a configuration version. */
+export function getPricingSnapshot(model: string): {
+  model: string
+  pricing: ModelPricing | null
+  note: string
+  capturedAt: string
+} {
+  return {
+    model,
+    pricing: getModelPricing(model),
+    note: PRICING_ASSUMPTIONS_NOTE,
+    capturedAt: new Date().toISOString(),
+  }
+}
+
 export function estimateCostUsd(input: {
   model: string
   inputTokens: number

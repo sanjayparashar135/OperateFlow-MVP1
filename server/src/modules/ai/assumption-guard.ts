@@ -2,8 +2,11 @@ import type { ExtractionResult, PendingFlowDiscovery } from './schemas.js'
 
 export function mentionsPlatform(
   message: string,
-  platform: 'OIC' | 'OMFT',
+  platform: 'OIC' | 'OMFT' | 'UNKNOWN',
 ): boolean {
+  if (platform === 'UNKNOWN') {
+    return mentionsUnknownChoice(message)
+  }
   if (platform === 'OIC') {
     return /\bOIC\b/i.test(message) || /oracle\s+integration\s+cloud/i.test(message)
   }
@@ -16,17 +19,29 @@ export function mentionsPlatform(
 
 export function mentionsRequestType(
   message: string,
-  requestType: 'NEW' | 'ENHANCEMENT',
+  requestType: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN',
 ): boolean {
+  if (requestType === 'UNKNOWN') {
+    return mentionsUnknownChoice(message)
+  }
   if (requestType === 'ENHANCEMENT') {
     return /\benhanc/i.test(message) || /\bupdat(e|ing)\s+(an\s+)?existing\b/i.test(message)
   }
   return /\bnew\b/i.test(message)
 }
 
+function mentionsUnknownChoice(message: string): boolean {
+  return (
+    /\b(don'?t know|do not know|not sure|unknown|not available|to be decided|not yet|skip( this)?|provide (it|that) later|tbd)\b/i.test(
+      message,
+    ) || /\bN\/A\b/i.test(message)
+  )
+}
+
 /**
  * Prevents unsupported platform/request-type assumptions from becoming flows.
  * Demotes unconfirmed add_flow operations into pending discoveries.
+ * Explicit UNKNOWN is allowed when the requester indicated uncertainty.
  */
 export function sanitizeExtractionAssumptions(
   userMessage: string,
@@ -53,6 +68,21 @@ export function sanitizeExtractionAssumptions(
         ...operation,
         platform: operation.platform,
         requestType: operation.requestType,
+      })
+      continue
+    }
+
+    // Allow add_flow when both are explicitly UNKNOWN (requester skipped both).
+    if (
+      operation.platform === 'UNKNOWN' &&
+      operation.requestType === 'UNKNOWN' &&
+      (operation.name || mentionsUnknownChoice(userMessage))
+    ) {
+      flowOperations.push({
+        ...operation,
+        name: operation.name ?? 'Integration requirement',
+        platform: 'UNKNOWN',
+        requestType: 'UNKNOWN',
       })
       continue
     }
@@ -90,19 +120,31 @@ export function sanitizeExtractionAssumptions(
         : null,
   }))
 
-  // Never invent functional contact / priority / business owner from silence.
-  const projectUpdates = extraction.projectUpdates.filter((update) => {
-    if (update.fieldKey === 'functionalContact') {
-      return mentionsFunctionalContact(userMessage, update.value)
-    }
-    if (update.fieldKey === 'priority') {
-      return /\b(high|medium|low|critical|urgent)\b/i.test(userMessage)
-    }
-    if (update.fieldKey === 'businessOwner') {
-      return /business owner|owner is/i.test(userMessage)
-    }
-    return true
-  })
+  // Strip obsolete questionnaire fields if a model still emits them.
+  const obsoleteProjectKeys = new Set([
+    'functionalContact',
+    'priority',
+    'businessOwner',
+    'technicalContact',
+    'domainTeamContact',
+    'businessPriorityDriver',
+    'deadlineType',
+    'dependencies',
+    'projectRequestType',
+    'valueStatement',
+  ])
+
+  const projectUpdates = extraction.projectUpdates
+    .map((update) => {
+      if (update.fieldKey === 'valueStatement') {
+        return {
+          ...update,
+          fieldKey: 'expectedBusinessLogic',
+        }
+      }
+      return update
+    })
+    .filter((update) => !obsoleteProjectKeys.has(update.fieldKey))
 
   return {
     ...extraction,
@@ -110,20 +152,4 @@ export function sanitizeExtractionAssumptions(
     flowOperations,
     pendingFlowDiscoveries: cleanedPending,
   }
-}
-
-function mentionsFunctionalContact(message: string, value: unknown): boolean {
-  if (typeof value !== 'string' || !value.trim()) return false
-  // Require an explicit contact cue — do not copy the signed-in requester name.
-  if (
-    !/functional contact|business contact|point of contact|contact is|contact:/i.test(
-      message,
-    ) &&
-    !/@/.test(message)
-  ) {
-    return false
-  }
-  const namePart = value.split(',')[0]?.trim() ?? value.trim()
-  if (namePart.length < 2) return false
-  return message.toLowerCase().includes(namePart.toLowerCase().split(/\s+/)[0]!)
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { Inbox, Plus } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader'
 import { EmptyState } from '../components/ui/EmptyState'
@@ -8,6 +8,7 @@ import { Panel, PanelHeader } from '../components/ui/Panel'
 import { PrimaryButton } from '../components/ui/Field'
 import { useAuth } from '../context/AuthContext'
 import { apiRequest, ApiError } from '../lib/api'
+import { getHomePath } from '../lib/home-path'
 import {
   projectStatusLabel,
   projectStatusTone,
@@ -42,6 +43,7 @@ export function DashboardPage() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    if (permissions?.canAccessAdminWorkspace) return
     let cancelled = false
     async function load() {
       try {
@@ -61,7 +63,11 @@ export function DashboardPage() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [permissions?.canAccessAdminWorkspace])
+
+  if (permissions?.canAccessAdminWorkspace) {
+    return <Navigate to={getHomePath(permissions)} replace />
+  }
 
   const isRequester = Boolean(permissions?.canCreateDraft)
   const recent = summary?.recentRequests ?? []

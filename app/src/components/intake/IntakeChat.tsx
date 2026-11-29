@@ -17,19 +17,19 @@ export interface ChatMessage {
 
 const STARTER_ACTIONS = [
   {
-    label: 'Create a new integration',
+    label: 'Describe a business need',
     message:
-      'I need to create a new OIC or OMFT integration. Please help me capture the project and technical requirements.',
+      'We need employee information from Workday synchronized with Oracle HCM every night.',
   },
   {
     label: 'Enhance an existing integration',
     message:
-      'I need to enhance an existing OIC or OMFT integration. Please help me describe the current service and the changes required.',
+      'We need to enhance an existing integration. I will describe the business change.',
   },
   {
-    label: 'Describe a multi-flow project',
+    label: 'File transfer requirement',
     message:
-      'I have a project with multiple OIC and/or OMFT integrations. Please help me capture the overall project and each flow.',
+      'We need to transfer files between two systems on a regular schedule.',
   },
 ] as const
 
@@ -44,6 +44,10 @@ interface IntakeChatProps {
   onRetry?: () => Promise<void>
   canRetry?: boolean
   disabled?: boolean
+  onMessageFeedback?: (
+    messageId: string,
+    helpful: boolean,
+  ) => void | Promise<void>
 }
 
 const WELCOME =
@@ -64,9 +68,13 @@ export function IntakeChat({
   onRetry,
   canRetry,
   disabled,
+  onMessageFeedback,
 }: IntakeChatProps) {
   const [draft, setDraft] = useState('')
   const [selected, setSelected] = useState<Record<string, string[]>>({})
+  const [feedbackGiven, setFeedbackGiven] = useState<Record<string, boolean>>(
+    {},
+  )
   const bottomRef = useRef<HTMLDivElement>(null)
 
   const activeOptionsMessage = useMemo(() => {
@@ -146,7 +154,8 @@ export function IntakeChat({
   }
 
   const showProcessing = sending && !streaming
-  const multiGroup = (activeOptionsMessage?.responseOptions?.length ?? 0) > 1
+  // Build 8 refinement: one question per turn — always send a single selection immediately.
+  const multiGroup = false
   const hasSelection = Object.values(selected).some((ids) => ids.length > 0)
 
   return (
@@ -203,6 +212,36 @@ export function IntakeChat({
             </div>
 
             {message.role === 'ASSISTANT' &&
+            onMessageFeedback &&
+            !message.pending &&
+            !message.id.startsWith('local-') &&
+            !feedbackGiven[message.id] ? (
+              <div className="mr-auto flex max-w-[92%] items-center gap-2 px-1">
+                <span className="text-[11px] text-of-ink-muted">Helpful?</span>
+                <button
+                  type="button"
+                  className="text-[11px] text-of-ink-secondary underline"
+                  onClick={() => {
+                    setFeedbackGiven((prev) => ({ ...prev, [message.id]: true }))
+                    void onMessageFeedback(message.id, true)
+                  }}
+                >
+                  Yes
+                </button>
+                <button
+                  type="button"
+                  className="text-[11px] text-of-ink-secondary underline"
+                  onClick={() => {
+                    setFeedbackGiven((prev) => ({ ...prev, [message.id]: true }))
+                    void onMessageFeedback(message.id, false)
+                  }}
+                >
+                  No
+                </button>
+              </div>
+            ) : null}
+
+            {message.role === 'ASSISTANT' &&
             message.responseOptions &&
             message.responseOptions.length > 0 &&
             !message.pending ? (
@@ -234,7 +273,7 @@ export function IntakeChat({
                                 onReviewSubmit?.()
                                 return
                               }
-                              if (!multiGroup && group.selectionMode === 'single') {
+                              if (group.selectionMode === 'single') {
                                 void onSend(option.value)
                                 return
                               }

@@ -2,7 +2,6 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { RequireAuth } from './components/auth/RequireAuth'
 import { AppShell } from './components/layout/AppShell'
 import { AuthProvider } from './context/AuthContext'
-import { AdministrationPage } from './pages/AdministrationPage'
 import { ArchitectRequestPage } from './pages/ArchitectRequestPage'
 import { ArchitectWorkbenchPage } from './pages/ArchitectWorkbenchPage'
 import { DashboardPage } from './pages/DashboardPage'
@@ -12,6 +11,19 @@ import { LoginPage } from './pages/LoginPage'
 import { ObservabilityPage } from './pages/ObservabilityPage'
 import { RequestDetailPage } from './pages/RequestDetailPage'
 import { RequestsPage } from './pages/RequestsPage'
+import { AdminConfigPage } from './pages/admin/AdminConfigPage'
+import { AdminDashboardPage } from './pages/admin/AdminDashboardPage'
+import { AdminDebuggerPage } from './pages/admin/AdminDebuggerPage'
+import { AdminEvaluationRunPage } from './pages/admin/AdminEvaluationRunPage'
+import { AdminEvaluationsPage } from './pages/admin/AdminEvaluationsPage'
+import { AdminFeedbackPage } from './pages/admin/AdminFeedbackPage'
+import { AdminHealthPage } from './pages/admin/AdminHealthPage'
+import { AdminHomeRedirect } from './pages/admin/AdminHomeRedirect'
+import { AdminLayout } from './pages/admin/AdminLayout'
+import { AdminPromptsPage } from './pages/admin/AdminPromptsPage'
+import { AdminTemplatesPage } from './pages/admin/AdminTemplatesPage'
+import { AdminUsersPage } from './pages/admin/AdminUsersPage'
+import { AdminBackendDataPage } from './pages/admin/AdminBackendDataPage'
 
 function App() {
   return (
@@ -31,9 +43,33 @@ function App() {
               path="architect/:requestId"
               element={<ArchitectRequestPage />}
             />
-            <Route path="administration" element={<AdministrationPage />} />
-            <Route path="observability" element={<ObservabilityPage />} />
-            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+            <Route path="admin" element={<AdminLayout />}>
+              <Route index element={<AdminDashboardPage />} />
+              <Route path="observability" element={<ObservabilityPage />} />
+              <Route path="debugger" element={<AdminDebuggerPage />} />
+              <Route path="evaluations" element={<AdminEvaluationsPage />} />
+              <Route
+                path="evaluations/:runId"
+                element={<AdminEvaluationRunPage />}
+              />
+              <Route path="feedback" element={<AdminFeedbackPage />} />
+              <Route path="prompts" element={<AdminPromptsPage />} />
+              <Route path="config" element={<AdminConfigPage />} />
+              <Route path="templates" element={<AdminTemplatesPage />} />
+              <Route path="users" element={<AdminUsersPage />} />
+              <Route path="backend-data" element={<AdminBackendDataPage />} />
+              <Route path="health" element={<AdminHealthPage />} />
+            </Route>
+            {/* Compatibility redirects for relocated admin surfaces */}
+            <Route
+              path="administration"
+              element={<Navigate to="/admin/templates" replace />}
+            />
+            <Route
+              path="observability"
+              element={<Navigate to="/admin/observability" replace />}
+            />
+            <Route path="*" element={<AdminHomeRedirect />} />
           </Route>
         </Route>
       </Routes>

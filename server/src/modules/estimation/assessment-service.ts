@@ -66,14 +66,15 @@ export async function listAssessmentQueue(
   prisma: PrismaClient,
   query: {
     q?: string
-    platform?: 'OIC' | 'OMFT'
-    requestType?: 'NEW' | 'ENHANCEMENT'
+    platform?: 'OIC' | 'OMFT' | 'UNKNOWN'
+    requestType?: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN'
     status?: string
   },
 ) {
   const requests = await prisma.intakeRequest.findMany({
     where: {
       status: { not: 'DRAFT' },
+      isEvaluation: false,
     },
     include: {
       requester: { select: { id: true, name: true, email: true } },

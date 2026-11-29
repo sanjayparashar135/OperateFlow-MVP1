@@ -18,6 +18,13 @@ export async function startTrace(
     userId: string
     workflowName: string
     requestId?: string
+    conversationId?: string
+    executionType?: 'BUSINESS' | 'EVALUATION' | 'DEBUG_REPLAY' | 'CANDIDATE_TEST'
+    agentName?: string
+    promptVersion?: string
+    modelConfigVersion?: string
+    templateVersion?: number
+    evaluationRunId?: string
   },
 ): Promise<TraceHandle> {
   const trace = await prisma.aiTrace.create({
@@ -26,6 +33,13 @@ export async function startTrace(
       userId: input.userId,
       workflowName: input.workflowName,
       requestId: input.requestId,
+      conversationId: input.conversationId,
+      executionType: input.executionType ?? 'BUSINESS',
+      agentName: input.agentName,
+      promptVersion: input.promptVersion,
+      modelConfigVersion: input.modelConfigVersion,
+      templateVersion: input.templateVersion,
+      evaluationRunId: input.evaluationRunId,
       status: 'RUNNING',
     },
   })
@@ -41,6 +55,7 @@ export async function startSpan(
     operationType: string
     model?: string
     promptVersion?: string
+    modelConfigVersion?: string
     retryAttempt?: number
   },
 ): Promise<SpanHandle> {
@@ -52,6 +67,7 @@ export async function startSpan(
       operationType: input.operationType,
       model: input.model,
       promptVersion: input.promptVersion,
+      modelConfigVersion: input.modelConfigVersion,
       retryAttempt: input.retryAttempt ?? 0,
       status: 'RUNNING',
     },
@@ -116,6 +132,11 @@ export async function finishTrace(
     status: 'SUCCEEDED' | 'FAILED' | 'PARTIAL'
     errorCategory?: string
     usdToCad: number
+    timeToFirstVisibleMs?: number | null
+    promptVersion?: string | null
+    modelConfigVersion?: string | null
+    agentName?: string | null
+    conversationId?: string | null
   },
 ) {
   const spans = await prisma.aiSpan.findMany({ where: { traceId } })
@@ -149,6 +170,14 @@ export async function finishTrace(
       estimatedCostUsd,
       estimatedCostCad: toCad(estimatedCostUsd, input.usdToCad),
       errorCategory: input.errorCategory,
+      timeToFirstVisibleMs:
+        input.timeToFirstVisibleMs === undefined
+          ? undefined
+          : input.timeToFirstVisibleMs,
+      promptVersion: input.promptVersion ?? undefined,
+      modelConfigVersion: input.modelConfigVersion ?? undefined,
+      agentName: input.agentName ?? undefined,
+      conversationId: input.conversationId ?? undefined,
     },
   })
 }

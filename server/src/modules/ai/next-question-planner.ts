@@ -1,4 +1,5 @@
 import type { IntakeAiContext } from './context.js'
+import { isIntakeSubmissionReadyFromResolution } from './field-resolution.js'
 
 export interface PlannedOption {
   id: string
@@ -27,24 +28,21 @@ export interface QuestionPlan {
 }
 
 export const INTAKE_COMPLETE_MESSAGE =
-  "Your requirement is ready! I've captured everything the delivery team needs to begin their assessment. Please review and submit your request."
+  "Your requirement is ready for review. All five details have been addressed. Please use Review & Submit when you are ready."
 
 export function isAcceptanceCriteriaConfirmed(value: unknown): boolean {
   return typeof value === 'string' && value.includes('[confirmed]')
 }
 
 export function isIntakeSubmissionReady(context: IntakeAiContext): boolean {
+  // Build 8 Refinement 1: ready only when all five information areas are
+  // PROVIDED or CONFIRMED_TBD. Initial TBD / empty values do not qualify.
   const missing = context.missingRequired.filter(
     (item) => item.fieldKey !== '_flows',
   )
   if (missing.length > 0) return false
-  if (context.request.flows.length === 0) return false
-  if (context.pendingFlowDiscoveries.some((item) => !item.platform || !item.requestType)) {
-    return false
-  }
-  return context.request.flows.every((flow) =>
-    isAcceptanceCriteriaConfirmed(flow.values.acceptanceCriteria),
-  )
+
+  return isIntakeSubmissionReadyFromResolution(context)
 }
 
 function isFilled(value: unknown): boolean {

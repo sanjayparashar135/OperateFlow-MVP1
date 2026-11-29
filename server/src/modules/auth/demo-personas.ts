@@ -3,16 +3,15 @@ import type { UserRole } from '../../generated/prisma/client.js'
 /**
  * Demo persona catalog (AUTH_MODE=demo only).
  *
- * Permission notes (documented for MVP1 demo):
+ * Permission notes (Build 7):
  * - Requester: create/edit/read own intake drafts.
- * - Solution Architect / Project Manager: elevated delivery personas;
- *   private drafts remain owner-scoped in Build 2.
- * - Development Lead: Administration (users + templates) and Observability
- *   visibility so those modules can be demonstrated without a separate
- *   Administrator persona in the picker. Existing ADMINISTRATOR role and
- *   local password auth remain available outside Demo Mode.
- * - Developer: delivery-oriented persona for future workbench features;
- *   no draft ownership or admin rights in Build 2.
+ * - Solution Architect / Project Manager / Development Lead / Developer:
+ *   delivery personas; private drafts remain owner-scoped.
+ * - OperateFlow Administrator: Administration, Observability, AI Debugger,
+ *   Evaluations, Feedback, Prompt/Config management, Template Management,
+ *   and System Health. Separate from business delivery personas.
+ * - Development Lead retains delivery visibility (submitted requests) but no
+ *   longer holds Administration or Observability demo permissions.
  */
 export interface DemoPersonaDefinition {
   key: string
@@ -42,7 +41,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
     role: 'SOLUTION_ARCHITECT',
     title: 'Solution Architect',
     description:
-      'Review delivery context ahead of assessment and estimation work.',
+      'Assess submitted flows and finalize delivery estimates.',
     canAccessObservability: false,
   },
   {
@@ -62,8 +61,8 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
     role: 'DEVELOPMENT_LEAD',
     title: 'Development Lead',
     description:
-      'Administer users and intake templates; inspect observability access.',
-    canAccessObservability: true,
+      'Oversee delivery progress across submitted requests and estimation work.',
+    canAccessObservability: false,
   },
   {
     key: 'developer',
@@ -74,6 +73,16 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
     description:
       'Delivery engineer persona for upcoming workbench capabilities.',
     canAccessObservability: false,
+  },
+  {
+    key: 'operateflow-administrator',
+    email: 'admin@demo.operateflow.local',
+    name: 'Morgan Admin',
+    role: 'ADMINISTRATOR',
+    title: 'OperateFlow Administrator',
+    description:
+      'Manage AI observability, evaluations, prompts, configuration, templates, and system health.',
+    canAccessObservability: true,
   },
 ]
 

@@ -120,7 +120,9 @@ export function calculateCompleteness(input: {
   let requiredCount = 0
   let completedCount = 0
 
-  // Zero flows can never be 100% complete.
+  // Build 8: all business fields are optional. Zero required fields ⇒ 100%.
+  // A flow is still created at submission when needed for staging; drafts may
+  // have zero flows while pending discoveries are unresolved.
   if (input.flows.length === 0) {
     const projectRequired = input.fields.filter(
       (field) =>
@@ -136,12 +138,9 @@ export function calculateCompleteness(input: {
         missing.push({ scope: 'PROJECT', fieldKey: field.fieldKey })
       }
     }
-    // Force incomplete when no flows exist, even if project fields are full.
-    requiredCount += 1
-    missing.push({ scope: 'FLOW', fieldKey: '_flows' })
     const percent =
       requiredCount === 0
-        ? 0
+        ? 100
         : Math.floor((completedCount / requiredCount) * 100)
     return { percent, requiredCount, completedCount, missing }
   }
@@ -177,7 +176,7 @@ export function calculateCompleteness(input: {
 
   const percent =
     requiredCount === 0
-      ? 0
+      ? 100
       : Math.floor((completedCount / requiredCount) * 100)
 
   return { percent, requiredCount, completedCount, missing }

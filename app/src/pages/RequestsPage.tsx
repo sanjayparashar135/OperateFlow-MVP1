@@ -7,10 +7,10 @@ import { Badge } from '../components/ui/Badge'
 import { Panel } from '../components/ui/Panel'
 import {
   PrimaryButton,
-  SecondaryButton,
   TextInput,
   TextSelect,
 } from '../components/ui/Field'
+import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { apiRequest, ApiError } from '../lib/api'
 import {
   projectStatusLabel,
@@ -44,9 +44,11 @@ export function RequestsPage() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [discardId, setDiscardId] = useState<string | null>(null)
+  const [discardFeedback, setDiscardFeedback] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const drawer = useIntegrationDrawer()
   const canCreate = Boolean(permissions?.canCreateDraft)
+  const discardTarget = requests.find((item) => item.id === discardId) ?? null
 
   async function load() {
     setLoading(true)
@@ -73,13 +75,19 @@ export function RequestsPage() {
   }, [q, platform, status])
 
   async function discardDraft(id: string) {
+    if (busyId) return
     setBusyId(id)
+    setDiscardFeedback(null)
     try {
       await apiRequest(`/api/v1/requests/${id}`, { method: 'DELETE' })
       setDiscardId(null)
+      setDiscardFeedback('Draft discarded successfully.')
       await load()
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to discard draft')
+      const message =
+        err instanceof ApiError ? err.message : 'Unable to discard draft'
+      setError(message)
+      setDiscardFeedback(message)
     } finally {
       setBusyId(null)
     }
@@ -279,34 +287,46 @@ export function RequestsPage() {
           </div>
         ) : null}
 
-        {discardId ? (
-          <div className="mt-4 rounded-xl border border-of-border bg-of-canvas p-4">
-            <p className="text-sm font-semibold text-of-ink">
-              Discard this draft?
-            </p>
-            <p className="mt-1 text-sm text-of-ink-muted">
-              This permanently removes the draft and its conversation. Submitted
-              requests cannot be discarded here.
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <PrimaryButton
-                type="button"
-                disabled={busyId === discardId}
-                onClick={() => void discardDraft(discardId)}
-              >
-                {busyId === discardId ? 'Discarding…' : 'Discard draft'}
-              </PrimaryButton>
-              <SecondaryButton
-                type="button"
-                disabled={busyId === discardId}
-                onClick={() => setDiscardId(null)}
-              >
-                Cancel
-              </SecondaryButton>
-            </div>
-          </div>
+        {discardFeedback ? (
+          <p className="mt-4 text-sm text-of-ink-secondary" role="status">
+            {discardFeedback}
+          </p>
         ) : null}
       </Panel>
+
+      <ConfirmDialog
+        open={Boolean(discardId)}
+        title="Discard this request?"
+        message={
+          <div className="space-y-2">
+            <p>
+              This draft and its conversation will be permanently deleted.
+            </p>
+            {discardTarget ? (
+              <p>
+                Selected request:{' '}
+                <span className="font-medium text-of-ink">
+                  {discardTarget.publicId}
+                  {typeof discardTarget.projectValues.projectName === 'string' &&
+                  discardTarget.projectValues.projectName.trim()
+                    ? ` · ${discardTarget.projectValues.projectName}`
+                    : ''}
+                </span>
+              </p>
+            ) : null}
+          </div>
+        }
+        confirmLabel="Discard Request"
+        cancelLabel="Cancel"
+        destructive
+        busy={busyId === discardId}
+        onCancel={() => {
+          if (!busyId) setDiscardId(null)
+        }}
+        onConfirm={() => {
+          if (discardId) void discardDraft(discardId)
+        }}
+      />
 
       <IntegrationRecordDrawer
         open={drawer.open}

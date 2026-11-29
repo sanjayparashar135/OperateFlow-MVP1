@@ -23,17 +23,18 @@ export async function generateSnowNumber(tx: Tx): Promise<string> {
 }
 
 /**
- * Generate unique Jira-style issue keys (e.g. OF-1042).
+ * Generate unique Jira-style issue keys (e.g. JIRA-1042).
+ * Preserves the prior numeric sequence (1000 + count + 1) with a JIRA prefix.
  */
 export async function generateJiraIssueKey(tx: Tx): Promise<string> {
   for (let attempt = 0; attempt < 12; attempt += 1) {
     const count = await tx.jiraStg.count()
-    const candidate = `OF-${1000 + count + 1 + attempt}`
+    const candidate = `JIRA-${1000 + count + 1 + attempt}`
     const existing = await tx.jiraStg.findUnique({
       where: { issueKey: candidate },
       select: { id: true },
     })
     if (!existing) return candidate
   }
-  return `OF-${Date.now().toString().slice(-6)}${Math.floor(Math.random() * 90 + 10)}`
+  return `JIRA-${Date.now().toString().slice(-6)}${Math.floor(Math.random() * 90 + 10)}`
 }

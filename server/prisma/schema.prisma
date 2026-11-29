@@ -33,11 +33,13 @@ enum FieldScope {
 enum IntegrationPlatform {
   OIC
   OMFT
+  UNKNOWN
 }
 
 enum FlowRequestType {
   NEW
   ENHANCEMENT
+  UNKNOWN
 }
 
 enum RequiredMode {
@@ -88,6 +90,15 @@ model User {
   intakeRequests         IntakeRequest[]
   aiTraces               AiTrace[]
   flowAssessments        FlowAssessment[]
+  createdPromptVersions  AiPromptVersion[]      @relation("PromptCreatedBy")
+  publishedPromptVersions AiPromptVersion[]     @relation("PromptPublishedBy")
+  createdConfigVersions  AiModelConfigVersion[] @relation("ConfigCreatedBy")
+  publishedConfigVersions AiModelConfigVersion[] @relation("ConfigPublishedBy")
+  evaluationRuns         EvaluationRun[]        @relation("EvaluationRunCreatedBy")
+  aiFeedbackCreated      AiFeedbackItem[]       @relation("FeedbackCreatedBy")
+  aiFeedbackBusiness     AiFeedbackItem[]       @relation("FeedbackBusinessUser")
+  adminAuditEvents       AdminAuditEvent[]
+  systemSettingsUpdated  AiSystemSetting[]      @relation("SettingUpdatedBy")
 }
 
 model Session {
@@ -153,6 +164,8 @@ model IntakeRequest {
   projectValues         Json                @default("{}")
   completenessPercent   Int                 @default(0)
   contentRevision       Int                 @default(0)
+  /// Evaluation isolation — excluded from business lists, queues, and historical estimation.
+  isEvaluation          Boolean             @default(false)
   submittedAt           DateTime?
   totalEstimatedHours   Float?
   estimationCategoryTotals Json?
@@ -170,6 +183,7 @@ model IntakeRequest {
   @@index([requesterId, status])
   @@index([status, updatedAt])
   @@index([status, submittedAt])
+  @@index([isEvaluation, status])
 }
 
 model IntakeFlow {
@@ -315,6 +329,56 @@ enum AiSpanStatus {
   SKIPPED
 }
 
+enum AiExecutionType {
+  BUSINESS
+  EVALUATION
+  DEBUG_REPLAY
+  CANDIDATE_TEST
+}
+
+enum PromptLifecycleStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum EvaluationRunStatus {
+  PENDING
+  RUNNING
+  PASSED
+  FAILED
+  EXECUTION_ERROR
+  CANCELLED
+}
+
+enum EvaluationScenarioResultStatus {
+  PENDING
+  RUNNING
+  PASSED
+  FAILED
+  EXECUTION_ERROR
+  CANCELLED
+  SKIPPED
+}
+
+enum AiFeedbackStatus {
+  OPEN
+  INVESTIGATING
+  IMPROVEMENT_PROPOSED
+  EVALUATING
+  RESOLVED
+  DEFERRED
+}
+
+enum AiFeedbackSource {
+  TRACE
+  DEBUGGER
+  EVALUATION
+  CONVERSATION_TURN
+  BUSINESS_USER
+  MANUAL
+}
+
 model IntakeConversation {
   id        String          @id @default(cuid())
   requestId String
@@ -334,65 +398,315 @@ model IntakeMessage {
   metadata       Json?
   createdAt      DateTime                @default(now())
   conversation   IntakeConversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  feedbackItems  AiFeedbackItem[]
 
   @@index([conversationId, createdAt])
 }
 
 model AiTrace {
-  id                String         @id @default(cuid())
-  correlationId     String
-  requestId         String?
-  userId            String
-  workflowName      String
-  startedAt         DateTime       @default(now())
-  endedAt           DateTime?
-  durationMs        Int?
-  status            AiTraceStatus  @default(RUNNING)
-  llmCallCount      Int            @default(0)
-  inputTokens       Int            @default(0)
-  outputTokens      Int            @default(0)
-  cachedInputTokens Int            @default(0)
-  estimatedCostUsd  Float?
-  estimatedCostCad  Float?
-  errorCategory     String?
-  createdAt         DateTime       @default(now())
-  request           IntakeRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
-  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  spans             AiSpan[]
+  id                   String          @id @default(cuid())
+  correlationId        String
+  requestId            String?
+  conversationId       String?
+  userId               String
+  workflowName         String
+  executionType        AiExecutionType @default(BUSINESS)
+  agentName            String?
+  promptVersion        String?
+  modelConfigVersion   String?
+  templateVersion      Int?
+  timeToFirstVisibleMs Int?
+  evaluationRunId      String?
+  startedAt            DateTime        @default(now())
+  endedAt              DateTime?
+  durationMs           Int?
+  status               AiTraceStatus   @default(RUNNING)
+  llmCallCount         Int             @default(0)
+  inputTokens          Int             @default(0)
+  outputTokens         Int             @default(0)
+  cachedInputTokens    Int             @default(0)
+  estimatedCostUsd     Float?
+  estimatedCostCad     Float?
+  errorCategory        String?
+  createdAt            DateTime        @default(now())
+  request              IntakeRequest?  @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  user                 User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  evaluationRun        EvaluationRun?  @relation(fields: [evaluationRunId], references: [id], onDelete: SetNull)
+  spans                AiSpan[]
+  debugCaptures        AiDebugCapture[]
+  feedbackItems        AiFeedbackItem[]
 
   @@index([startedAt])
   @@index([userId, startedAt])
   @@index([requestId, startedAt])
   @@index([status, startedAt])
   @@index([workflowName, startedAt])
+  @@index([executionType, startedAt])
+  @@index([evaluationRunId])
+  @@index([promptVersion, startedAt])
+  @@index([modelConfigVersion, startedAt])
 }
 
 model AiSpan {
-  id                String       @id @default(cuid())
-  traceId           String
-  parentSpanId      String?
-  name              String
-  operationType     String
-  model             String?
-  promptVersion     String?
-  startedAt         DateTime     @default(now())
-  endedAt           DateTime?
-  durationMs        Int?
-  inputTokens       Int          @default(0)
-  outputTokens      Int          @default(0)
-  cachedInputTokens Int          @default(0)
-  reasoningTokens   Int          @default(0)
-  estimatedCostUsd  Float?
-  estimatedCostCad  Float?
-  status            AiSpanStatus @default(RUNNING)
-  retryAttempt      Int          @default(0)
-  errorSanitized    String?
-  metadata          Json?
-  trace             AiTrace      @relation(fields: [traceId], references: [id], onDelete: Cascade)
-  parent            AiSpan?      @relation("SpanTree", fields: [parentSpanId], references: [id], onDelete: SetNull)
-  children          AiSpan[]     @relation("SpanTree")
+  id                   String          @id @default(cuid())
+  traceId              String
+  parentSpanId         String?
+  name                 String
+  operationType        String
+  model                String?
+  promptVersion        String?
+  modelConfigVersion   String?
+  startedAt            DateTime        @default(now())
+  endedAt              DateTime?
+  durationMs           Int?
+  inputTokens          Int             @default(0)
+  outputTokens         Int             @default(0)
+  cachedInputTokens    Int             @default(0)
+  reasoningTokens      Int             @default(0)
+  estimatedCostUsd     Float?
+  estimatedCostCad     Float?
+  status               AiSpanStatus    @default(RUNNING)
+  retryAttempt         Int             @default(0)
+  errorSanitized       String?
+  metadata             Json?
+  trace                AiTrace         @relation(fields: [traceId], references: [id], onDelete: Cascade)
+  parent               AiSpan?         @relation("SpanTree", fields: [parentSpanId], references: [id], onDelete: SetNull)
+  children             AiSpan[]        @relation("SpanTree")
+  debugCapture         AiDebugCapture?
 
   @@index([traceId, startedAt])
   @@index([parentSpanId])
   @@index([name, startedAt])
+}
+
+/// Administrator-controlled capture of model request/response payloads (redacted).
+model AiDebugCapture {
+  id                 String   @id @default(cuid())
+  spanId             String   @unique
+  traceId            String
+  requestPayload     Json?
+  responsePayload    Json?
+  validationSummary  Json?
+  persistenceSummary Json?
+  redactionApplied   Boolean  @default(true)
+  captureUnavailable Boolean  @default(false)
+  unavailableReason  String?
+  capturedAt         DateTime @default(now())
+  expiresAt          DateTime?
+  span               AiSpan   @relation(fields: [spanId], references: [id], onDelete: Cascade)
+  trace              AiTrace  @relation(fields: [traceId], references: [id], onDelete: Cascade)
+
+  @@index([traceId, capturedAt])
+  @@index([expiresAt])
+}
+
+model AiPromptVersion {
+  id              String                @id @default(cuid())
+  agentId         String
+  version         String
+  content         String                @db.Text
+  contentParts    Json?
+  description     String                @default("")
+  changeRationale String                @default("") @db.Text
+  status          PromptLifecycleStatus @default(DRAFT)
+  createdById     String?
+  publishedById   String?
+  createdAt       DateTime              @default(now())
+  publishedAt     DateTime?
+  archivedAt      DateTime?
+  createdBy       User?                 @relation("PromptCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  publishedBy     User?                 @relation("PromptPublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
+  feedbackItems   AiFeedbackItem[]      @relation("FeedbackPromptVersion")
+  baselineRuns    EvaluationRun[]       @relation("RunBaselinePrompt")
+  candidateRuns   EvaluationRun[]       @relation("RunCandidatePrompt")
+
+  @@unique([agentId, version])
+  @@index([agentId, status])
+  @@index([status, publishedAt])
+}
+
+model AiModelConfigVersion {
+  id               String                @id @default(cuid())
+  agentId          String
+  version          String
+  model            String
+  reasoningEffort  String
+  maxOutputTokens  Int
+  otherSettings    Json?
+  pricingSnapshot  Json?
+  description      String                @default("")
+  changeRationale  String                @default("") @db.Text
+  status           PromptLifecycleStatus @default(DRAFT)
+  createdById      String?
+  publishedById    String?
+  createdAt        DateTime              @default(now())
+  publishedAt      DateTime?
+  archivedAt       DateTime?
+  createdBy        User?                 @relation("ConfigCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  publishedBy      User?                 @relation("ConfigPublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
+  feedbackItems    AiFeedbackItem[]      @relation("FeedbackConfigVersion")
+  baselineRuns     EvaluationRun[]       @relation("RunBaselineConfig")
+  candidateRuns    EvaluationRun[]       @relation("RunCandidateConfig")
+
+  @@unique([agentId, version])
+  @@index([agentId, status])
+  @@index([status, publishedAt])
+}
+
+model AiSystemSetting {
+  key         String   @id
+  value       Json
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+  updatedBy   User?    @relation("SettingUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+}
+
+model EvaluationScenario {
+  id             String   @id @default(cuid())
+  key            String   @unique
+  name           String
+  description    String   @default("") @db.Text
+  agentOrWorkflow String
+  category       String
+  evaluationType String
+  definition     Json
+  tags           String[] @default([])
+  enabled        Boolean  @default(true)
+  isHeldOut      Boolean  @default(false)
+  version        Int      @default(1)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  results        EvaluationScenarioResult[]
+  feedbackItems  AiFeedbackItem[]
+
+  @@index([agentOrWorkflow, enabled])
+  @@index([category])
+  @@index([isHeldOut, enabled])
+}
+
+model EvaluationRun {
+  id                       String              @id @default(cuid())
+  name                     String
+  status                   EvaluationRunStatus @default(PENDING)
+  runKind                  String              @default("suite")
+  comparisonMode           Boolean             @default(false)
+  baselinePromptVersionId  String?
+  candidatePromptVersionId String?
+  baselineConfigVersionId  String?
+  candidateConfigVersionId String?
+  templateVersion          Int?
+  scenarioFilter           Json?
+  parameters               Json?
+  summaryMetrics           Json?
+  estimatedCostCad         Float?
+  costBudgetCad            Float?
+  cancelRequested          Boolean             @default(false)
+  gateResult               Json?
+  overrideReason           String?             @db.Text
+  startedAt                DateTime?
+  endedAt                  DateTime?
+  createdAt                DateTime            @default(now())
+  createdById              String
+  createdBy                User                @relation("EvaluationRunCreatedBy", fields: [createdById], references: [id])
+  baselinePromptVersion    AiPromptVersion?    @relation("RunBaselinePrompt", fields: [baselinePromptVersionId], references: [id], onDelete: SetNull)
+  candidatePromptVersion   AiPromptVersion?    @relation("RunCandidatePrompt", fields: [candidatePromptVersionId], references: [id], onDelete: SetNull)
+  baselineConfigVersion    AiModelConfigVersion? @relation("RunBaselineConfig", fields: [baselineConfigVersionId], references: [id], onDelete: SetNull)
+  candidateConfigVersion   AiModelConfigVersion? @relation("RunCandidateConfig", fields: [candidateConfigVersionId], references: [id], onDelete: SetNull)
+  results                  EvaluationScenarioResult[]
+  traces                   AiTrace[]
+  feedbackItems            AiFeedbackItem[]
+
+  @@index([status, createdAt])
+  @@index([createdById, createdAt])
+}
+
+model EvaluationScenarioResult {
+  id                String                         @id @default(cuid())
+  runId             String
+  scenarioId        String
+  scenarioVersion   Int
+  scenarioSnapshot  Json
+  arm               String                         @default("baseline")
+  status            EvaluationScenarioResultStatus @default(PENDING)
+  turnResults       Json?
+  metrics           Json?
+  expected          Json?
+  actual            Json?
+  failedAssertions  Json?
+  transcript        Json?
+  traceIds          String[]                       @default([])
+  latencyMs         Int?
+  estimatedCostCad  Float?
+  errorMessage      String?
+  startedAt         DateTime?
+  endedAt           DateTime?
+  createdAt         DateTime                       @default(now())
+  run               EvaluationRun                  @relation(fields: [runId], references: [id], onDelete: Cascade)
+  scenario          EvaluationScenario             @relation(fields: [scenarioId], references: [id], onDelete: Cascade)
+  feedbackItems     AiFeedbackItem[]
+
+  @@index([runId, status])
+  @@index([scenarioId, createdAt])
+  @@index([arm, status])
+}
+
+model AiFeedbackItem {
+  id                         String            @id @default(cuid())
+  title                      String
+  description                String            @default("") @db.Text
+  category                   String
+  severity                   String            @default("medium")
+  agentOrWorkflow            String?
+  source                     AiFeedbackSource  @default(MANUAL)
+  status                     AiFeedbackStatus  @default(OPEN)
+  rootCauseClass             String?
+  observedBehavior           String            @default("") @db.Text
+  expectedBehavior           String            @default("") @db.Text
+  proposedImprovement        String            @default("") @db.Text
+  resolutionNotes            String            @default("") @db.Text
+  businessRating             String?
+  businessComment            String?           @db.Text
+  traceId                    String?
+  conversationId             String?
+  messageId                  String?
+  evaluationScenarioId       String?
+  evaluationScenarioResultId String?
+  evaluationRunId            String?
+  promptVersionId            String?
+  modelConfigVersionId       String?
+  createdById                String?
+  businessUserId             String?
+  createdAt                  DateTime          @default(now())
+  updatedAt                  DateTime          @updatedAt
+  resolvedAt                 DateTime?
+  trace                      AiTrace?          @relation(fields: [traceId], references: [id], onDelete: SetNull)
+  message                    IntakeMessage?    @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  evaluationScenario         EvaluationScenario? @relation(fields: [evaluationScenarioId], references: [id], onDelete: SetNull)
+  evaluationScenarioResult   EvaluationScenarioResult? @relation(fields: [evaluationScenarioResultId], references: [id], onDelete: SetNull)
+  evaluationRun              EvaluationRun?    @relation(fields: [evaluationRunId], references: [id], onDelete: SetNull)
+  promptVersion              AiPromptVersion?  @relation("FeedbackPromptVersion", fields: [promptVersionId], references: [id], onDelete: SetNull)
+  modelConfigVersion         AiModelConfigVersion? @relation("FeedbackConfigVersion", fields: [modelConfigVersionId], references: [id], onDelete: SetNull)
+  createdBy                  User?             @relation("FeedbackCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  businessUser               User?             @relation("FeedbackBusinessUser", fields: [businessUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([category, status])
+  @@index([source, createdAt])
+  @@index([traceId])
+  @@index([messageId])
+}
+
+model AdminAuditEvent {
+  id         String   @id @default(cuid())
+  actorId    String
+  action     String
+  targetType String
+  targetId   String?
+  details    Json?
+  createdAt  DateTime @default(now())
+  actor      User     @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([targetType, targetId])
 }

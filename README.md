@@ -2,7 +2,7 @@
 
 AI-powered enterprise delivery coordination platform for Oracle Integration Cloud (OIC) and Oracle Managed File Transfer (OMFT).
 
-Builds 1–3 delivered foundation, auth/RBAC/draft intake, and real OpenAI Intelligent Intake with observability. **Builds 4 & 5** add end-to-end request submission, database-backed ServiceNow/Jira staging adapters, Solution Architect assessment, and AI-assisted estimation.
+Builds 1–3 delivered foundation, auth/RBAC/draft intake, and real OpenAI Intelligent Intake with observability. **Builds 4 & 5** add end-to-end request submission, database-backed ServiceNow/Jira staging adapters, Solution Architect assessment, and AI-assisted estimation. **Build 7** adds the OperateFlow Administrator workspace for AI observability, debugger, evaluations, prompt/config versioning, and continuous improvement. **Build 8** simplifies Intelligent Intake to five optional business information areas (`intake-v7`), superseding the Excel-based questionnaire for this demo, and provides a clean demo-data baseline.
 
 See [docs/product-roadmap.md](docs/product-roadmap.md).
 
@@ -49,19 +49,53 @@ npm run dev:app
 - Select **Requester** for Intelligent Intake and submission
 - Select **Solution Architect** for Architect Workbench / estimation
 - Select **Project Manager** / **Developer** for submitted request visibility
-- Select **Development Lead** for Administration + Observability
+- Select **Development Lead** for delivery oversight of submitted requests
+- Select **OperateFlow Administrator** for AI Administration (observability, debugger, evaluations, prompts, templates, health)
 - API health: http://127.0.0.1:3001/api/v1/health
+- Admin guide: [docs/admin/ai-administration-guide.md](docs/admin/ai-administration-guide.md)
+
+### Simplified Intelligent Intake (Build 8)
+
+Business-facing intake captures five **optional** information areas:
+
+1. Technology — OIC / OMFT / Unknown  
+2. Request Type — New development / Enhancement / Unknown  
+3. Project Code  
+4. Expected Go-Live Date  
+5. Expected Business Logic  
+
+None of these block submission when unknown. The AI generates a request title. Runtime prompt: **`intake-v7`**. The Excel intake form under `docs/reference/` is retained as historical reference only and is **not** the functional template.
+
+Optional-field semantics:
+
+| State | Representation |
+|-------|----------------|
+| Not yet discussed | Empty / unset |
+| Provided | Stored value |
+| Explicitly unknown / skipped | `__UNKNOWN__` (dates/text) or enum `UNKNOWN` (technology / request type) |
 
 ### Browser walkthrough (complete business scenario)
 
 1. Open the landing page → choose **Requester** → Enter Workspace.
-2. **New Request** → conversation-first Intelligent Intake (draft is created only after the first real message or edit).
-3. Complete project + at least one OIC/OMFT flow → **Review & Submit** → confirm.
-4. Note generated ServiceNow (`RITM…`) and Jira (`OF-…`) identifiers (clickable simulated records).
-5. Switch to **Solution Architect** → Architect Workbench → assess each flow; optionally **Generate AI Estimate** when ≥5 comparable finalized Jira records exist.
+2. **New Request** → describe the business need in chat (draft is created after the first real message or edit).
+3. Answer useful follow-ups or say unknown/skip → **Review & Submit** → confirm (optional fields may remain unknown).
+4. Note generated ServiceNow (`RITM…`) and Jira (`JIRA-…`) identifiers (clickable simulated records).
+5. Switch to **Solution Architect** → Architect Workbench → assess the simplified request; optionally **Generate AI Estimate** when ≥5 comparable finalized Jira records exist.
 6. **Finalize Estimate** per flow → project status moves to Partially Estimated / Estimation Complete.
 7. Switch to **Project Manager** or **Requester** → Requests / Dashboard to view linked IDs and totals.
-8. As **Development Lead** → Observability → application health + AI traces (`estimation_analysis` / `intelligent_intake_turn`).
+8. As **OperateFlow Administrator** → AI Administration → Observability / Debugger / Evaluations for AI quality improvement.
+
+### Clean demo data
+
+After validation, reset transactional demo data (preserves personas, published prompts/templates/configs, and evaluation scenario definitions):
+
+```bash
+cd server
+npx tsx scripts/clean-demo-data.ts          # dry-run counts
+npx tsx scripts/clean-demo-data.ts --execute  # backup + delete
+```
+
+Requires `AUTH_MODE=demo`, non-production `NODE_ENV`, and a local OperateFlow PostgreSQL database. Creates a SQL backup under `backups/`.
 
 ### OpenAI configuration
 

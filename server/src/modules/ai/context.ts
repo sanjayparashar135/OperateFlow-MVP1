@@ -4,6 +4,11 @@ import {
   isFieldRequiredForCompleteness,
   type CompletenessField,
 } from '../intake/completeness.js'
+import { UNKNOWN_FIELD_VALUE } from '../intake/template-fields.js'
+import {
+  summarizeIntakeReadiness,
+  type FieldResolutionState,
+} from './field-resolution.js'
 import { loadPendingFlowDiscoveries } from './pending-flows.js'
 import type { PendingFlowDiscovery } from './schemas.js'
 
@@ -77,7 +82,7 @@ export async function loadIntakeAiContext(
   })
 
   const templateGuidance = request.template.fields
-    .filter((field) => !field.systemManaged)
+    .filter((field) => !field.systemManaged || field.structurallyEssential)
     .map((field) => ({
       fieldKey: field.fieldKey,
       label: field.label,
@@ -90,6 +95,7 @@ export async function loadIntakeAiContext(
       allowedValues: field.allowedValues,
       aiGuidance: field.aiGuidance,
       exampleText: field.exampleText,
+      systemManaged: field.systemManaged,
     }))
 
   const missingRequired = completeness.missing.filter((item) => {
@@ -130,8 +136,6 @@ export async function loadIntakeAiContext(
       completenessPercent: request.completenessPercent,
       projectValues,
       flows: flowViews,
-      // Included so SSE draft_update / assistant_done never omit schema fields
-      // (frontend remount/summary would otherwise crash on missing template).
       template: {
         version: request.template.version,
         fields: request.template.fields.map((field) => ({
@@ -163,68 +167,72 @@ export type IntakeAiContext = Awaited<ReturnType<typeof loadIntakeAiContext>>
 
 type TemplateFieldGuidance = IntakeAiContext['templateGuidance'][number]
 
-function knownPlatformRequestTypes(
-  flows: IntakeAiContext['request']['flows'],
-  pending: PendingFlowDiscovery[],
-): Array<{ platform: 'OIC' | 'OMFT'; requestType: 'NEW' | 'ENHANCEMENT' }> {
-  const pairs = new Map<string, { platform: 'OIC' | 'OMFT'; requestType: 'NEW' | 'ENHANCEMENT' }>()
-  for (const flow of flows) {
-    pairs.set(`${flow.platform}:${flow.requestType}`, {
-      platform: flow.platform,
-      requestType: flow.requestType,
-    })
-  }
-  for (const item of pending) {
-    if (item.platform && item.requestType) {
-      pairs.set(`${item.platform}:${item.requestType}`, {
-        platform: item.platform,
-        requestType: item.requestType,
-      })
-    }
-  }
-  return [...pairs.values()]
-}
-
 /**
- * Include project fields always. Include platform-specific flow branches only
- * when that platform/requestType is known. When unknown, omit bulky branches.
+ * Build 8: always supply the complete simplified template from the first
+ * substantive message. Do not filter technology-specific knowledge.
  */
 export function selectRelevantTemplateFields(
   fields: TemplateFieldGuidance[],
-  flows: IntakeAiContext['request']['flows'],
-  pending: PendingFlowDiscovery[],
+  _flows?: IntakeAiContext['request']['flows'],
+  _pending?: PendingFlowDiscovery[],
 ): TemplateFieldGuidance[] {
-  const known = knownPlatformRequestTypes(flows, pending)
-  const platformKnown = known.length > 0
+  return fields
+}
 
-  return fields.filter((field) => {
-    if (field.scope === 'PROJECT') return true
-    if (!field.platform && !field.requestType) return true
-    if (!platformKnown) {
-      return false
-    }
-    return known.some((pair) => {
-      if (field.platform && field.platform !== pair.platform) return false
-      if (field.requestType && field.requestType !== pair.requestType) {
-        return false
-      }
-      return true
-    })
-  })
+function classifyFieldState(value: unknown): 'unset' | 'provided' | 'unknown' {
+  if (value === null || value === undefined) return 'unset'
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return 'unset'
+    if (trimmed === UNKNOWN_FIELD_VALUE) return 'unknown'
+    return 'provided'
+  }
+  if (Array.isArray(value)) return value.length === 0 ? 'unset' : 'provided'
+  return 'provided'
+}
+
+function toLegacyState(state: FieldResolutionState): 'unset' | 'provided' | 'unknown' {
+  if (state === 'UNRESOLVED') return 'unset'
+  if (state === 'CONFIRMED_TBD') return 'unknown'
+  return 'provided'
 }
 
 function draftSummary(context: IntakeAiContext) {
+  const readiness = summarizeIntakeReadiness({
+    projectValues: context.request.projectValues,
+    flows: context.request.flows,
+    pendingFlowDiscoveries: context.pendingFlowDiscoveries,
+  })
+  const projectFieldStates: Record<string, string> = {}
+  for (const [key, value] of Object.entries(context.request.projectValues)) {
+    projectFieldStates[key] = classifyFieldState(value)
+  }
+  projectFieldStates.projectCode = toLegacyState(readiness.fields.projectCode)
+  projectFieldStates.expectedGoLiveDate = toLegacyState(
+    readiness.fields.expectedGoLiveDate,
+  )
+  projectFieldStates.expectedBusinessLogic = toLegacyState(
+    readiness.fields.expectedBusinessLogic,
+  )
+
   return {
     publicId: context.request.publicId,
     contentRevision: context.request.contentRevision,
     completenessPercent: context.request.completenessPercent,
     projectValues: context.request.projectValues,
+    projectFieldStates,
+    fieldResolution: readiness.fields,
+    unresolvedFields: readiness.unresolvedFields,
+    addressedCount: readiness.addressedCount,
+    intakeReady: readiness.intakeReady,
     flows: context.request.flows.map((flow) => ({
       flowKey: flow.flowKey,
       name: flow.name,
       platform: flow.platform,
       requestType: flow.requestType,
       values: flow.values,
+      technologyState: toLegacyState(readiness.fields.technology),
+      requestTypeState: toLegacyState(readiness.fields.requestType),
     })),
   }
 }
@@ -257,7 +265,7 @@ export function buildClassifierContextPayload(context: IntakeAiContext) {
 
 /**
  * Full IntelligentIntakeAgent turn context.
- * Stable template guidance first; dynamic draft/history after (prompt-cache friendly).
+ * Complete simplified template first; dynamic draft/history after (prompt-cache friendly).
  */
 export function buildIntelligentIntakeContextPayload(
   context: IntakeAiContext,
@@ -271,26 +279,33 @@ export function buildIntelligentIntakeContextPayload(
   return {
     intakeTemplate: {
       version: context.request.templateVersion,
-      fields: templateFields,
-      fieldMappingHints: {
-        projectName: 'official project title',
-        valueStatement: 'business value / why this matters',
-        providerSystems: 'OIC NEW source/provider systems',
-        consumerSystems: 'OIC NEW target/consumer systems',
-        businessProcessContext: 'OIC NEW business process / problem context',
-        sourceConnectionDetails: 'OMFT NEW source system',
-        targetConnectionDetails: 'OMFT NEW target system',
-      },
-      architectOnlyFieldKeysAvoidAsking: [
-        'authenticationMethod',
-        'errorHandling',
-        'dataTransformation',
-        'dataElements',
-        'volumetry',
-        'monitoringRequirement',
-        'securityRequirements',
-        'technicalContact',
+      complete: true,
+      informationAreas: [
+        'Technology (OIC | OMFT | UNKNOWN)',
+        'Request type (NEW | ENHANCEMENT | UNKNOWN)',
+        'Project code',
+        'Expected go-live date',
+        'Expected business logic',
       ],
+      fields: templateFields,
+      optionalFieldSemantics: {
+        UNRESOLVED: 'Not yet supplied or confirmed — display TBD; ask about this',
+        PROVIDED: 'Requester supplied a value',
+        CONFIRMED_TBD:
+          'Explicitly unavailable / unknown / deferred — display TBD; do not ask again',
+        unset: 'Not yet discussed (alias of UNRESOLVED)',
+        provided: 'Requester supplied a value',
+        unknown: 'Explicitly unknown / skipped / deferred — do not ask again',
+        sentinel: UNKNOWN_FIELD_VALUE,
+        preferredAskSequence: [
+          'technology',
+          'requestType',
+          'expectedBusinessLogic',
+          'projectCode',
+          'expectedGoLiveDate',
+        ],
+        maxFollowUpQuestions: 1,
+      },
     },
     currentFormState: draftSummary(context),
     unresolvedDiscoveries: context.pendingFlowDiscoveries,
@@ -307,7 +322,6 @@ export function buildExtractionContextPayload(context: IntakeAiContext) {
     pendingFlowDiscoveries: payload.unresolvedDiscoveries,
     missingRequired: payload.missingRequired,
     templateFields: payload.intakeTemplate.fields,
-    fieldMappingHints: payload.intakeTemplate.fieldMappingHints,
     recentConversation: payload.conversationHistory.slice(-8),
   }
 }
@@ -315,12 +329,7 @@ export function buildExtractionContextPayload(context: IntakeAiContext) {
 /** @deprecated Prefer buildIntelligentIntakeContextPayload */
 export function buildConversationContextPayload(context: IntakeAiContext) {
   const capturedProjectKeys = Object.entries(context.request.projectValues)
-    .filter(([, value]) => {
-      if (value === null || value === undefined) return false
-      if (typeof value === 'string') return value.trim().length > 0
-      if (Array.isArray(value)) return value.length > 0
-      return true
-    })
+    .filter(([, value]) => classifyFieldState(value) !== 'unset')
     .map(([key]) => key)
 
   return {
@@ -330,7 +339,7 @@ export function buildConversationContextPayload(context: IntakeAiContext) {
     capturedProjectKeys,
     recentConversation: recentConversation(context).slice(-8),
     guidance: {
-      askAtMostTwoQuestions: true,
+      askAtMostOneQuestion: true,
       prioritizePlatformAndRequestType:
         context.request.flows.length === 0 &&
         context.pendingFlowDiscoveries.some(

@@ -91,7 +91,7 @@ describe('pending flow discoveries', () => {
     expect(merged[0]?.name).toBe('Asset Sync')
   })
 
-  it('maps pending OIC NEW facts onto template field keys', () => {
+  it('maps pending facts onto notes for the simplified template', () => {
     const updates = materializePendingToFieldUpdates(
       pending({
         provisionalKey: 'asset-sync',
@@ -107,19 +107,13 @@ describe('pending flow discoveries', () => {
       }),
     )
 
-    expect(updates.find((item) => item.fieldKey === 'providerSystems')?.value).toBe(
-      'Maximo',
+    expect(updates.find((item) => item.fieldKey === 'notes')?.value).toMatch(
+      /Maximo|Oracle ERP|discrepancies/i,
     )
-    expect(updates.find((item) => item.fieldKey === 'consumerSystems')?.value).toBe(
-      'Oracle ERP',
-    )
-    expect(
-      updates.find((item) => item.fieldKey === 'businessProcessContext')?.value,
-    ).toContain('discrepancies')
-    expect(
-      updates.find((item) => item.fieldKey === 'acceptanceCriteria')?.value,
-    ).toContain('Maximo')
     expect(updates.some((item) => item.fieldKey === 'notARealField')).toBe(false)
+    expect(updates.some((item) => item.fieldKey === 'providerSystems')).toBe(
+      false,
+    )
   })
 
   it('keeps multiple pending integrations distinguishable (scenario I)', () => {

@@ -195,8 +195,8 @@ describe('submission and assessment (Builds 4 & 5)', () => {
     options: {
       flows: Array<{
         name: string
-        platform: 'OIC' | 'OMFT'
-        requestType: 'NEW' | 'ENHANCEMENT'
+        platform: 'OIC' | 'OMFT' | 'UNKNOWN'
+        requestType: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN'
       }>
     },
   ): Promise<string> {
@@ -209,24 +209,18 @@ describe('submission and assessment (Builds 4 & 5)', () => {
     const requestId = (created.json() as { request: { id: string } }).request
       .id
 
-    const detail = await getRequest(cookie, requestId)
-    const fields = detail.request.template.fields
-
-    const projectValues: Record<string, unknown> = {
-      deadlineType: 'Soft',
-    }
-    for (const field of fields) {
-      if (field.scope !== 'PROJECT') continue
-      if (field.systemManaged) continue
-      if (field.requiredMode !== 'MANDATORY') continue
-      projectValues[field.fieldKey] = sampleValue(field)
-    }
-
     const patched = await app.inject({
       method: 'PATCH',
       url: `/api/v1/requests/${requestId}`,
       headers: { cookie, origin: ALLOWED_ORIGIN },
-      payload: { projectValues },
+      payload: {
+        projectValues: {
+          projectName: 'Demo submission request',
+          expectedBusinessLogic:
+            'Synchronize business records between source and target systems nightly.',
+          projectCode: 'PRJ-DEMO',
+        },
+      },
     })
     expect(patched.statusCode).toBe(200)
 
@@ -238,83 +232,10 @@ describe('submission and assessment (Builds 4 & 5)', () => {
         payload: flowSpec,
       })
       expect(added.statusCode).toBe(200)
-      const withFlow = added.json() as {
-        request: {
-          flows: Array<{ id: string; platform: string; requestType: string }>
-        }
-      }
-      const flowId = withFlow.request.flows
-        .filter(
-          (item) =>
-            item.platform === flowSpec.platform &&
-            item.requestType === flowSpec.requestType,
-        )
-        .at(-1)?.id
-      expect(flowId).toBeTruthy()
-
-      const flowValues: Record<string, unknown> = {}
-      for (const field of fields) {
-        if (
-          !fieldAppliesToFlow(field, flowSpec.platform, flowSpec.requestType)
-        ) {
-          continue
-        }
-        if (field.systemManaged) continue
-        if (
-          field.requiredMode !== 'MANDATORY' &&
-          field.requiredMode !== 'CONDITIONAL'
-        ) {
-          continue
-        }
-        // Avoid triggering OMFT encryption conditional.
-        if (field.fieldKey === 'encryptionRequired') {
-          flowValues[field.fieldKey] = 'No'
-          continue
-        }
-        if (field.requiredMode === 'CONDITIONAL') {
-          const condition = field.condition as
-            | { fieldKey?: string; equals?: string }
-            | null
-            | undefined
-          if (
-            condition?.fieldKey === 'encryptionRequired' &&
-            condition.equals === 'Yes'
-          ) {
-            continue
-          }
-        }
-        flowValues[field.fieldKey] = sampleValue(field)
-      }
-
-      const flowPatched = await app.inject({
-        method: 'PATCH',
-        url: `/api/v1/requests/${requestId}/flows/${flowId}`,
-        headers: { cookie, origin: ALLOWED_ORIGIN },
-        payload: { values: flowValues },
-      })
-      expect(flowPatched.statusCode).toBe(200)
     }
 
-    // Recompute until completeness is 100%.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const refreshed = await app.inject({
-        method: 'PATCH',
-        url: `/api/v1/requests/${requestId}`,
-        headers: { cookie, origin: ALLOWED_ORIGIN },
-        payload: {},
-      })
-      expect(refreshed.statusCode).toBe(200)
-      const current = await getRequest(cookie, requestId)
-      if (current.completeness.percent === 100) {
-        return requestId
-      }
-      if (attempt === 2) {
-        expect(current.completeness).toEqual(
-          expect.objectContaining({ percent: 100 }),
-        )
-      }
-    }
-
+    const current = await getRequest(cookie, requestId)
+    expect(current.completeness.percent).toBe(100)
     return requestId
   }
 
@@ -327,7 +248,7 @@ describe('submission and assessment (Builds 4 & 5)', () => {
     })
   }
 
-  it('rejects incomplete submission with 400 INCOMPLETE', async () => {
+  it('allows submission when optional fields are empty (Build 8)', async () => {
     const cookie = await login(requesterEmail)
     const created = await app.inject({
       method: 'POST',
@@ -342,17 +263,28 @@ describe('submission and assessment (Builds 4 & 5)', () => {
       method: 'POST',
       url: `/api/v1/requests/${requestId}/flows`,
       headers: { cookie, origin: ALLOWED_ORIGIN },
-      payload: { name: 'Incomplete Flow', platform: 'OIC', requestType: 'NEW' },
+      payload: {
+        name: 'Optional Fields Flow',
+        platform: 'UNKNOWN',
+        requestType: 'UNKNOWN',
+      },
     })
     expect(flow.statusCode).toBe(200)
 
     const response = await submit(cookie, requestId)
-    expect(response.statusCode).toBe(400)
-    const body = response.json() as { error: string }
-    expect(body.error).toBe('INCOMPLETE')
+    expect(response.statusCode).toBe(200)
+    const body = response.json() as {
+      request: { status: string }
+      serviceNow: { snowNumber: string }
+      jiraRecords: Array<{ platform: string; requestType: string }>
+    }
+    expect(body.request.status).toBe('SUBMITTED')
+    expect(body.serviceNow.snowNumber).toBeTruthy()
+    expect(body.jiraRecords[0]?.platform).toBe('UNKNOWN')
+    expect(body.jiraRecords[0]?.requestType).toBe('UNKNOWN')
   })
 
-  it('rejects submission with no flows', async () => {
+  it('materializes an UNKNOWN flow when submitting a draft with no flows', async () => {
     const cookie = await login(requesterEmail)
     const created = await app.inject({
       method: 'POST',
@@ -363,10 +295,28 @@ describe('submission and assessment (Builds 4 & 5)', () => {
     const requestId = (created.json() as { request: { id: string } }).request
       .id
 
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/requests/${requestId}`,
+      headers: { cookie, origin: ALLOWED_ORIGIN },
+      payload: {
+        projectValues: {
+          projectName: 'No-flow submit',
+          expectedBusinessLogic: 'Business need captured without technology.',
+        },
+      },
+    })
+
     const response = await submit(cookie, requestId)
-    expect(response.statusCode).toBe(400)
-    const body = response.json() as { error: string }
-    expect(body.error).toBe('NO_FLOWS')
+    expect(response.statusCode).toBe(200)
+    const body = response.json() as {
+      request: { flows: Array<{ platform: string; requestType: string }> }
+      jiraRecords: unknown[]
+    }
+    expect(body.request.flows).toHaveLength(1)
+    expect(body.request.flows[0]?.platform).toBe('UNKNOWN')
+    expect(body.request.flows[0]?.requestType).toBe('UNKNOWN')
+    expect(body.jiraRecords).toHaveLength(1)
   })
 
   it('creates one ServiceNow and one Jira per flow on valid multi-flow submit', async () => {

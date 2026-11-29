@@ -12,17 +12,15 @@ OperateFlow coordinates intake, architect assessment, estimation, and delivery o
 
 ## Immediate functional scope
 
-### A. Intelligent Intake
+### A. Intelligent Intake (Build 8 simplified baseline)
 - Real conversational LLM interaction.
-- Configurable, versioned intake templates.
-- Project-level information with multiple integration flows.
-- OIC and OMFT only.
-- New service development and existing service enhancements.
-- Editable, AI-populated intake forms.
-- Human review and confirmed submission.
-- One ServiceNow request per project.
-- One Jira issue per integration flow.
-- Jira and ServiceNow initially via database-backed integration adapters (replaceable).
+- **Authoritative demo intake:** five optional information areas — Technology (OIC / OMFT / Unknown), Request Type (New / Enhancement / Unknown), Project Code, Expected Go-Live Date, Expected Business Logic.
+- The original Excel-based OIC/OMFT intake questionnaire (`docs/reference/OIC_OMFT_Integration_Intake_Form.xlsx`) is **superseded** for this demo and is not the functional reference.
+- All five business areas are optional; unknown/skipped answers are accepted without inventing defaults.
+- AI-generated request title (editable on review); system-managed requester identity and request date.
+- Editable, AI-populated simplified details; Review & Submit without mandatory-field blocking.
+- One ServiceNow request per project; one Jira issue per associated integration requirement (UNKNOWN technology/type preserved).
+- Jira and ServiceNow via database-backed staging adapters (replaceable).
 
 ### B. Solution Architect Assessment and Estimation
 - Individual flow-level assessment.
@@ -73,6 +71,8 @@ Teams, Outlook, resource assignment, status follow-ups, RAG, embeddings, service
 - **Build 6 Refinement 1 (delivered):** product landing page with persona entry; requester-focused dashboard and requests UX; conversation-first Intelligent Intake layout; deferred draft persistence; draft discard; system-managed fields excluded from user-facing completeness; health indicators moved to Observability.
 - **Build 6 Refinement 2 (delivered):** product-vision branding principle; landing copy and full-bleed coordination animation; conversational intake greeting/copy; sidebar product branding.
 - **Build 6 Refinement 8 (delivered):** simplified Intelligent Intake to two logical LLM agents (`IntentClassificationAgent`, `IntelligentIntakeAgent`); centralized `intake-v6` runtime prompt; single structured turn contract with real Responses API streaming of conversational text; upgraded defaults to `gpt-6-luna` / `gpt-6.2-sol` with configurable low reasoning effort; removed redundant extraction/conversation/review/planner orchestration paths while retaining validation, authorization, completeness, and submission readiness.
-- Demo Mode uses database-backed personas (Requester, Solution Architect, Project Manager, Development Lead, Developer). Development Lead holds Administration and Observability demo permissions. Enterprise SSO remains deferred for future client deployments.
+- **Build 7 (delivered):** OperateFlow Administrator persona and AI administration workspace — enhanced observability, debug capture/debugger/replay, evaluation scenarios and deterministic scoring, prompt/model configuration versioning with baseline vs candidate comparison, feedback & improvement loop, and lightweight business-message feedback. Evaluation data is isolated from business queues and historical estimation.
+- **Build 8 (delivered):** Simplified Intelligent Intake and clean demo baseline — five optional business information areas; `intake-v7` runtime prompt; complete template context on every substantive turn; UNKNOWN technology/request-type semantics; simplified requester summary/edit/review; submission without mandatory optional-field gates; evaluation scenarios aligned to the simplified template; Admin debugger fixes (metrics redaction, clipboard, persistence comparison, template contamination guard); scoped transactional demo-data cleanup with local backup.
+- Demo Mode uses database-backed personas (Requester, Solution Architect, Project Manager, Development Lead, Developer, OperateFlow Administrator). Administration, Observability, and AI improvement capabilities are held by the OperateFlow Administrator. Enterprise SSO remains deferred for future client deployments.
 - Later builds implement remaining roadmap items under explicit approval.
 - Seed only authorized development/demo users and template reference data — not fictional business transactions.

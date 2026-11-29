@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { getNavItemByPath } from '../../data/navigation'
 import { ApiError, type DemoPersona } from '../../lib/api'
+import { getHomePath } from '../../lib/home-path'
 import { formatRoleLabel } from '../../lib/roles'
 import { Avatar } from '../ui/Avatar'
 import { IconButton } from '../ui/IconButton'
@@ -75,8 +76,8 @@ export function Header({ sidebarOpen, onToggleSidebar }: HeaderProps) {
     setSwitching(true)
     setSwitchError(null)
     try {
-      await selectPersona(personaKey)
-      navigate('/dashboard', { replace: true })
+      const nextPermissions = await selectPersona(personaKey)
+      navigate(getHomePath(nextPermissions), { replace: true })
     } catch (err) {
       setSwitchError(
         err instanceof ApiError ? err.message : 'Unable to switch persona',
@@ -87,10 +88,10 @@ export function Header({ sidebarOpen, onToggleSidebar }: HeaderProps) {
   }
 
   return (
-    <header className="flex h-16 shrink-0 items-center gap-4 border-b border-of-border bg-of-surface/95 px-4 backdrop-blur-sm sm:px-6">
+    <header className="flex h-16 min-w-0 shrink-0 items-center gap-2 border-b border-of-border bg-of-surface/95 px-3 backdrop-blur-sm sm:gap-4 sm:px-6">
       <IconButton
         label={sidebarOpen ? 'Close navigation' : 'Open navigation'}
-        className="lg:hidden"
+        className="shrink-0 lg:hidden"
         onClick={onToggleSidebar}
       >
         {sidebarOpen ? (
@@ -100,13 +101,19 @@ export function Header({ sidebarOpen, onToggleSidebar }: HeaderProps) {
         )}
       </IconButton>
 
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="m-0 text-[11px] font-semibold tracking-[0.08em] text-of-ink-muted uppercase">
-            {currentNav.label}
-          </p>
+      <div className="min-w-0 flex-1 overflow-hidden">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {pathname.startsWith('/admin') ? (
+            <p className="m-0 text-[11px] font-semibold tracking-[0.08em] text-of-ink-muted uppercase">
+              Administration
+            </p>
+          ) : (
+            <p className="m-0 truncate text-[11px] font-semibold tracking-[0.08em] text-of-ink-muted uppercase">
+              {currentNav.label}
+            </p>
+          )}
           {authMode === 'demo' ? (
-            <span className="inline-flex items-center rounded border border-of-border px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.06em] text-of-ink-muted uppercase">
+            <span className="inline-flex shrink-0 items-center rounded border border-of-border px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.06em] text-of-ink-muted uppercase">
               Demo
             </span>
           ) : null}
@@ -116,12 +123,12 @@ export function Header({ sidebarOpen, onToggleSidebar }: HeaderProps) {
         </h1>
       </div>
 
-      <div className="flex items-center gap-2 sm:gap-3">
+      <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-3">
         {authMode === 'demo' && personas.length > 0 ? (
-          <label className="flex min-w-0 items-center gap-2">
+          <label className="flex min-w-0 max-w-[40vw] items-center gap-2 sm:max-w-none">
             <span className="sr-only">Switch persona</span>
             <select
-              className="max-w-[9.5rem] rounded-lg border border-of-border bg-of-surface px-2.5 py-1.5 text-sm text-of-ink outline-none focus:border-of-primary focus:ring-2 focus:ring-of-primary/20 disabled:opacity-60 sm:max-w-[12rem]"
+              className="w-full max-w-[10rem] truncate rounded-lg border border-of-border bg-of-surface px-2.5 py-1.5 text-sm text-of-ink outline-none focus:border-of-primary focus:ring-2 focus:ring-of-primary/20 disabled:opacity-60 sm:max-w-[16rem] lg:max-w-[20rem]"
               value={currentPersonaKey}
               disabled={switching}
               onChange={(event) => void onPersonaChange(event.target.value)}

@@ -96,6 +96,12 @@ export const observabilityRoutes: FastifyPluginAsync<
             .enum(['RUNNING', 'SUCCEEDED', 'FAILED', 'PARTIAL'])
             .optional(),
           workflow: z.string().optional(),
+          executionType: z
+            .enum(['BUSINESS', 'EVALUATION', 'DEBUG_REPLAY', 'CANDIDATE_TEST'])
+            .optional(),
+          agent: z.string().optional(),
+          model: z.string().optional(),
+          promptVersion: z.string().optional(),
           limit: z.coerce.number().int().positive().max(200).default(50),
         })
         .parse(request.query)
@@ -103,8 +109,16 @@ export const observabilityRoutes: FastifyPluginAsync<
       const traces = await options.prisma.aiTrace.findMany({
         where: {
           status: query.status,
+          executionType: query.executionType,
+          agentName: query.agent
+            ? { contains: query.agent, mode: 'insensitive' }
+            : undefined,
+          promptVersion: query.promptVersion,
           workflowName: query.workflow
             ? { contains: query.workflow, mode: 'insensitive' }
+            : undefined,
+          spans: query.model
+            ? { some: { model: { contains: query.model, mode: 'insensitive' } } }
             : undefined,
           OR: query.q
             ? [
@@ -119,7 +133,7 @@ export const observabilityRoutes: FastifyPluginAsync<
             : undefined,
         },
         include: {
-          request: { select: { id: true, publicId: true } },
+          request: { select: { id: true, publicId: true, isEvaluation: true } },
           user: { select: { id: true, name: true, email: true, role: true } },
         },
         orderBy: { startedAt: 'desc' },
@@ -132,6 +146,12 @@ export const observabilityRoutes: FastifyPluginAsync<
           startedAt: trace.startedAt,
           endedAt: trace.endedAt,
           workflowName: trace.workflowName,
+          executionType: trace.executionType,
+          agentName: trace.agentName,
+          promptVersion: trace.promptVersion,
+          modelConfigVersion: trace.modelConfigVersion,
+          templateVersion: trace.templateVersion,
+          timeToFirstVisibleMs: trace.timeToFirstVisibleMs,
           status: trace.status,
           durationMs: trace.durationMs,
           llmCallCount: trace.llmCallCount,
@@ -140,6 +160,7 @@ export const observabilityRoutes: FastifyPluginAsync<
           cachedInputTokens: trace.cachedInputTokens,
           estimatedCostCad: trace.estimatedCostCad,
           correlationId: trace.correlationId,
+          conversationId: trace.conversationId,
           request: trace.request,
           user: trace.user,
           errorCategory: trace.errorCategory,
@@ -175,7 +196,14 @@ export const observabilityRoutes: FastifyPluginAsync<
         trace: {
           id: trace.id,
           correlationId: trace.correlationId,
+          conversationId: trace.conversationId,
           workflowName: trace.workflowName,
+          executionType: trace.executionType,
+          agentName: trace.agentName,
+          promptVersion: trace.promptVersion,
+          modelConfigVersion: trace.modelConfigVersion,
+          templateVersion: trace.templateVersion,
+          timeToFirstVisibleMs: trace.timeToFirstVisibleMs,
           status: trace.status,
           startedAt: trace.startedAt,
           endedAt: trace.endedAt,
@@ -196,6 +224,7 @@ export const observabilityRoutes: FastifyPluginAsync<
             operationType: span.operationType,
             model: span.model,
             promptVersion: span.promptVersion,
+            modelConfigVersion: span.modelConfigVersion,
             startedAt: span.startedAt,
             endedAt: span.endedAt,
             durationMs: span.durationMs,
@@ -208,6 +237,7 @@ export const observabilityRoutes: FastifyPluginAsync<
             status: span.status,
             retryAttempt: span.retryAttempt,
             errorSanitized: span.errorSanitized,
+            metadata: span.metadata,
           })),
         },
         pricingNote: PRICING_ASSUMPTIONS_NOTE,

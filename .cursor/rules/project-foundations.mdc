@@ -23,7 +23,7 @@ alwaysApply: true
 ## Auth (Build 2+)
 - `AUTH_MODE=demo` enables explicit Demo Mode: persona selection with database-backed users and server sessions. Must be set explicitly; rejected when `NODE_ENV=production`. Localhost-only demo environment.
 - Local Argon2id passwords and PostgreSQL-backed opaque sessions remain available with `AUTH_MODE=local`.
-- Demo Development Lead persona holds Administration and Observability permissions for demonstration; existing ADMINISTRATOR role is preserved.
+- Demo OperateFlow Administrator persona (ADMINISTRATOR role) holds Administration, Observability, AI Debugger, Evaluations, Prompt/Config management, and Feedback permissions. Development Lead retains delivery oversight without admin AI surfaces.
 - Enterprise SSO, MFA, public registration, and password recovery remain deferred.
 - Enforce authorization on the server for every protected endpoint. Persona switching must establish a real server session.
 
@@ -38,18 +38,25 @@ alwaysApply: true
 - Template definitions remain the authoritative intake schema; never invent client-specific technical facts.
 - AI draft updates must pass existing validation/authorization services. Completeness and submission readiness stay deterministic.
 - Persist conversations and AI traces/spans in PostgreSQL. Observability costs are estimated CAD, not invoices.
+- Build 7 AI administration uses PostgreSQL-backed prompt/config versions, debug captures, evaluation scenarios/runs, and feedback items. Evaluations invoke production agents with isolated `isEvaluation` drafts.
 - No LangChain, LangGraph, embeddings, vector databases, or RAG unless explicitly approved later.
 
-## Intelligent Intake product boundary
+## Intelligent Intake product boundary (Build 8)
 - Intelligent Intake is a business requirements-gathering assistant, not a Solution Architect.
+- Authoritative demo intake is five information areas that must be addressed: Technology, Request Type, Project Code, Expected Go-Live Date, Expected Business Logic.
+- The Excel-based OIC/OMFT intake questionnaire is superseded for this demo — do not optimize AI against that comprehensive template.
+- Each area starts UNRESOLVED (display TBD). PROVIDED or CONFIRMED_TBD both count as addressed. Never invent dates, silently default technology to OIC, or request type to NEW.
+- Server-side five-field resolution determines submission readiness — do not trust the LLM `intakeReady` flag alone.
+- Technology and request type must persist independently (stable draft flow; UNKNOWN placeholders use unresolved markers until confirmed).
 - Gather WHAT the business needs for architectural assessment; do not design HOW the solution is implemented.
-- Do not routinely ask requesters for data mappings, transformation rules, authentication methods, error handling, retries, logging/monitoring, or technical architecture.
-- Capture voluntarily supplied technical details in optional fields; if deferred, acknowledge once and do not repeatedly re-ask.
-- Follow-up questions and clickable options come from IntelligentIntakeAgent in one coherent structured contract (max one or two related questions per turn; options must belong to those questions).
-- Never invent platform, request type, priority, functional contact, schedule, or other business facts.
-- `requestorName` is system-managed signed-in identity and is not the functional contact unless the requester explicitly says so.
-- Intelligent Intake exists to accelerate requirements gathering and submission. Stop gathering once sufficient business requirements are captured. Prefer a short successful intake over an exhaustive conversation. Solutioning belongs to the Solution Architect.
+- Do not ask for contacts, priority, acceptance criteria, mappings, authentication, error handling, volume, logging, or monitoring.
+- Relevant volunteered details belong in Expected Business Logic.
+- Follow-up questions and clickable options come from IntelligentIntakeAgent (maximum one question per turn).
+- `requestorName` is system-managed signed-in identity. Request title is AI-generated and editable on review.
+- Prefer a short successful intake (about 2–4 exchanges) over an exhaustive conversation. Guide to Review & Submit only when all five areas are addressed.
 - Contextual acknowledgements such as "looks good" are confirmations, not technical review requests, unless the user explicitly asks for a review.
+- Runtime prompt version: `intake-v9`. Provide the complete simplified template from the first substantive message.
+- expectedBusinessLogic may hold preliminary text while still UNRESOLVED; sufficiency is LLM-assessed and persisted via `_businessLogicResolution`.
 
 ## Scope discipline
 - No Teams/Outlook, Jira/ServiceNow ticket creation, or final intake submission until approved (Build 4+).

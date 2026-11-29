@@ -36,6 +36,10 @@ function publishedFingerprint(
     requestType: string | null
     requiredMode: string
     label: string
+    dataType?: string
+    allowedValues?: unknown
+    aiGuidance?: string
+    systemManaged?: boolean
   }>,
 ): string {
   return fields
@@ -48,6 +52,12 @@ function publishedFingerprint(
           field.requestType ?? '',
           field.requiredMode,
           field.label,
+          field.dataType ?? '',
+          Array.isArray(field.allowedValues)
+            ? (field.allowedValues as string[]).join(',')
+            : '',
+          field.aiGuidance ?? '',
+          field.systemManaged ? '1' : '0',
         ].join(':'),
     )
     .sort()

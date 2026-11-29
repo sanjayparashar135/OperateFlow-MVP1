@@ -6,6 +6,8 @@
 import { randomBytes } from 'node:crypto'
 import { loadEnv } from '../src/config/env.js'
 import { createPrismaClient } from '../src/db/prisma.js'
+import { ensurePublishedPromptAndConfigRegistry } from '../src/modules/ai-admin/bootstrap.js'
+import { ensureEvaluationScenarioDataset } from '../src/modules/ai-admin/evaluation/dataset.js'
 import { DEMO_PERSONAS } from '../src/modules/auth/demo-personas.js'
 import { hashPassword } from '../src/modules/auth/password.js'
 import { ensurePublishedTemplate } from '../src/modules/intake/template-service.js'
@@ -56,9 +58,17 @@ async function run() {
       console.log(`Created persona ${user.email} (${user.role})`)
     }
 
+    const registry = await ensurePublishedPromptAndConfigRegistry(prisma)
+    console.log(
+      `Prompt/config registry ready (${registry.prompts} prompts, ${registry.configs} configs)`,
+    )
+
+    const scenarios = await ensureEvaluationScenarioDataset(prisma)
+    console.log(`Evaluation scenarios ready (${scenarios} scenarios)`)
+
     console.log('Demo personas ready')
     console.log(
-      'Development Lead holds Administration + Observability demo permissions.',
+      'OperateFlow Administrator holds Administration, Observability, and AI improvement permissions.',
     )
   } finally {
     await prisma.$disconnect()

@@ -18,7 +18,8 @@
     "seed:dev-users": "dotenv -e ../.env -- tsx scripts/seed-dev-users.ts",
     "seed:demo-personas": "dotenv -e ../.env -- tsx scripts/seed-demo-personas.ts",
     "ai:smoke": "dotenv -e ../.env -- tsx scripts/ai-smoke.ts",
-    "ai:live-eval": "dotenv -e ../.env -- tsx scripts/ai-intake-live-eval.ts"
+    "ai:live-eval": "dotenv -e ../.env -- tsx scripts/ai-intake-live-eval.ts",
+    "ai:admin-live-eval": "dotenv -e ../.env -- tsx scripts/ai-admin-live-eval.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

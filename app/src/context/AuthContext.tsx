@@ -22,8 +22,8 @@ interface AuthContextValue {
   sessionEpoch: number
   loading: boolean
   refresh: () => Promise<void>
-  login: (email: string, password: string) => Promise<void>
-  selectPersona: (personaKey: string) => Promise<void>
+  login: (email: string, password: string) => Promise<Permissions>
+  selectPersona: (personaKey: string) => Promise<Permissions>
   logout: () => Promise<void>
   loadDemoPersonas: () => Promise<DemoPersona[]>
 }
@@ -79,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(data.user)
     setPermissions(data.permissions)
     setSessionEpoch((value) => value + 1)
+    return data.permissions
   }, [])
 
   const selectPersona = useCallback(async (personaKey: string) => {
@@ -93,6 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setPermissions(data.permissions)
     setAuthMode('demo')
     setSessionEpoch((value) => value + 1)
+    return data.permissions
   }, [])
 
   const logout = useCallback(async () => {

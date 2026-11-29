@@ -20,6 +20,10 @@ import {
   isStandaloneGreeting,
 } from '../lib/greetings'
 import {
+  computeIntakeReadiness,
+  type IntakeReadinessSummary,
+} from '../lib/intake-display'
+import {
   streamIntakeMessage,
   type IntakeSseEvent,
   type ResponseOptionGroup,
@@ -37,6 +41,7 @@ interface RequestPayload {
     template?: { fields: TemplateField[]; version: number }
   }
   completeness: { missing: unknown[]; percent?: number }
+  intakeReadiness?: IntakeReadinessSummary
   readOnly?: boolean
 }
 
@@ -327,19 +332,30 @@ export function IntakePage() {
     const missing = Array.isArray(event.missingRequired)
       ? event.missingRequired
       : []
-    setData((prev) => ({
-      request: withTemplate(
+    setData((prev) => {
+      const nextRequest = withTemplate(
         request,
         templateFieldsRef.current,
         templateVersionRef.current,
         prev?.request,
-      ),
-      completeness: {
-        missing,
-        percent: request.completenessPercent,
-      },
-      readOnly: prev?.readOnly,
-    }))
+      )
+      return {
+        request: nextRequest,
+        completeness: {
+          missing,
+          percent: request.completenessPercent,
+        },
+        intakeReadiness: computeIntakeReadiness({
+          projectValues: nextRequest.projectValues,
+          flows: nextRequest.flows.map((flow) => ({
+            platform: flow.platform,
+            requestType: flow.requestType,
+            values: flow.values,
+          })),
+        }),
+        readOnly: prev?.readOnly,
+      }
+    })
     if (event.highlightedKeys?.length) {
       setHighlightedKeys(event.highlightedKeys)
       window.setTimeout(() => setHighlightedKeys([]), 4000)
@@ -498,19 +514,30 @@ export function IntakePage() {
           const missing = Array.isArray(event.missingRequired)
             ? event.missingRequired
             : []
-          setData((prev) => ({
-            request: withTemplate(
+          setData((prev) => {
+            const nextRequest = withTemplate(
               request,
               templateFieldsRef.current,
               templateVersionRef.current,
               prev?.request,
-            ),
-            completeness: {
-              missing,
-              percent: request.completenessPercent,
-            },
-            readOnly: prev?.readOnly,
-          }))
+            )
+            return {
+              request: nextRequest,
+              completeness: {
+                missing,
+                percent: request.completenessPercent,
+              },
+              intakeReadiness: computeIntakeReadiness({
+                projectValues: nextRequest.projectValues,
+                flows: nextRequest.flows.map((flow) => ({
+                  platform: flow.platform,
+                  requestType: flow.requestType,
+                  values: flow.values,
+                })),
+              }),
+              readOnly: prev?.readOnly,
+            }
+          })
           setLastFailedMessage(null)
           return
         }
@@ -566,8 +593,9 @@ export function IntakePage() {
 
   async function addFlow(input: {
     name: string
-    platform: 'OIC' | 'OMFT'
-    requestType: 'NEW' | 'ENHANCEMENT'
+    platform: 'OIC' | 'OMFT' | 'UNKNOWN'
+    requestType: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN'
+    unresolvedIdentity?: Array<'platform' | 'requestType'>
   }) {
     setSaving(true)
     setSaveLabel('Saving...')
@@ -590,8 +618,8 @@ export function IntakePage() {
     flowId: string,
     input: {
       name?: string
-      platform?: 'OIC' | 'OMFT'
-      requestType?: 'NEW' | 'ENHANCEMENT'
+      platform?: 'OIC' | 'OMFT' | 'UNKNOWN'
+      requestType?: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN'
       values?: Record<string, unknown>
       confirmDiscardIncompatible?: boolean
     },
@@ -654,13 +682,21 @@ export function IntakePage() {
 
   const projectValues = data?.request.projectValues ?? {}
   const flows = data?.request.flows ?? []
-  const completenessPercent = data?.request.completenessPercent ?? 0
   const missingCount = data?.completeness.missing.length ?? 0
   const fields = data?.request.template?.fields ?? templateFields
+  const intakeReadiness =
+    data?.intakeReadiness ??
+    computeIntakeReadiness({
+      projectValues,
+      flows: flows.map((flow) => ({
+        platform: flow.platform,
+        requestType: flow.requestType,
+        values: flow.values,
+      })),
+    })
+  // Five-field resolution is authoritative — never enable from LLM alone.
   const canSubmit =
-    Boolean(data) &&
-    completenessPercent === 100 &&
-    missingCount === 0
+    Boolean(data) && missingCount === 0 && intakeReadiness.intakeReady
   const publicId = data?.request.publicId
 
   return (
@@ -735,6 +771,24 @@ export function IntakePage() {
               onReviewSubmit={() => {
                 if (data) navigate(`/requests/${data.request.id}`)
               }}
+              onMessageFeedback={async (messageId, helpful) => {
+                const id = requestIdRef.current
+                if (!id) return
+                try {
+                  await apiRequest(
+                    `/api/v1/requests/${id}/messages/${messageId}/feedback`,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        helpful,
+                        reason: helpful ? undefined : 'unhelpful_response',
+                      }),
+                    },
+                  )
+                } catch {
+                  // Non-blocking for the requester.
+                }
+              }}
             />
           </ErrorBoundary>
         </div>
@@ -749,11 +803,12 @@ export function IntakePage() {
               fields={fields}
               projectValues={projectValues}
               flows={flows}
-              completenessPercent={completenessPercent}
+              completenessPercent={data?.request.completenessPercent ?? 0}
               missingCount={missingCount}
               saving={saving}
               saveLabel={saveLabel}
               canSubmit={canSubmit}
+              intakeReadiness={intakeReadiness}
               onEditFullForm={() => setFullFormOpen(true)}
               onReviewSubmit={() => {
                 if (data) navigate(`/requests/${data.request.id}`)
@@ -793,7 +848,7 @@ export function IntakePage() {
                 fields={fields}
                 projectValues={projectValues}
                 flows={flows}
-                completenessPercent={completenessPercent}
+                completenessPercent={data?.request.completenessPercent ?? 0}
                 missingCount={missingCount}
                 saving={saving}
                 highlightedKeys={highlightedKeys}

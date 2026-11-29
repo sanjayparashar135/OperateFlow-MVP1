@@ -147,7 +147,10 @@ describe('admin template publishing', () => {
     const draftAfter = await getOrCreateDraftTemplate(prisma)
     expect(draftAfter.id).not.toBe(frozen.id)
     expect(draftAfter.isPublished).toBe(false)
-    expect(draftAfter.version).toBe(frozen.version + 1)
+    // ensurePublishedTemplate may publish a clean code-defined successor when
+    // draft guidance diverges from the fingerprint, so the next draft can be
+    // more than +1 ahead of the just-published contaminated version.
+    expect(draftAfter.version).toBeGreaterThan(frozen.version)
 
     const essential = draftAfter.fields.find(
       (field) => field.structurallyEssential,
@@ -161,5 +164,12 @@ describe('admin template publishing', () => {
       })
       expect(blocked.statusCode).toBe(400)
     }
+
+    // Restore clean code-defined template as the active published baseline so
+    // test-generated guidance cannot contaminate the demo business template.
+    const { ensurePublishedTemplate } = await import(
+      '../intake/template-service.js'
+    )
+    await ensurePublishedTemplate(prisma)
   })
 })

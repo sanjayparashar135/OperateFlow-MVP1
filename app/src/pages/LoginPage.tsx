@@ -8,10 +8,12 @@ import {
 } from '../components/ui/Field'
 import { useAuth } from '../context/AuthContext'
 import { ApiError, type DemoPersona } from '../lib/api'
+import { getHomePath } from '../lib/home-path'
 
 export function LoginPage() {
   const {
     user,
+    permissions,
     loading,
     authMode,
     login,
@@ -46,7 +48,7 @@ export function LoginPage() {
   }
 
   if (!loading && user) {
-    return <Navigate to="/dashboard" replace />
+    return <Navigate to={getHomePath(permissions)} replace />
   }
 
   async function onSubmit(event: FormEvent) {
@@ -54,8 +56,8 @@ export function LoginPage() {
     setSubmitting(true)
     setError(null)
     try {
-      await login(email.trim(), password)
-      navigate('/dashboard', { replace: true })
+      const nextPermissions = await login(email.trim(), password)
+      navigate(getHomePath(nextPermissions), { replace: true })
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -71,8 +73,8 @@ export function LoginPage() {
     setSubmitting(true)
     setError(null)
     try {
-      await selectPersona(personaKey)
-      navigate('/dashboard', { replace: true })
+      const nextPermissions = await selectPersona(personaKey)
+      navigate(getHomePath(nextPermissions), { replace: true })
     } catch (err) {
       setError(
         err instanceof ApiError

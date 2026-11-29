@@ -23,6 +23,9 @@ export const intentSchema = z.object({
 
 export type IntentClassification = z.infer<typeof intentSchema>
 
+const platformSchema = z.enum(['OIC', 'OMFT', 'UNKNOWN'])
+const requestTypeSchema = z.enum(['NEW', 'ENHANCEMENT', 'UNKNOWN'])
+
 const fieldUpdateSchema = z.object({
   fieldKey: z.string(),
   value: z.union([z.string(), z.boolean(), z.array(z.string())]),
@@ -37,8 +40,8 @@ export const pendingFlowDiscoverySchema = z.object({
   targetSystem: z.string().nullable(),
   businessProblem: z.string().nullable(),
   notes: z.string().nullable(),
-  platform: z.enum(['OIC', 'OMFT']).nullable(),
-  requestType: z.enum(['NEW', 'ENHANCEMENT']).nullable(),
+  platform: platformSchema.nullable(),
+  requestType: requestTypeSchema.nullable(),
   otherFacts: z.array(
     z.object({
       label: z.string(),
@@ -67,42 +70,44 @@ const followUpQuestionSchema = z.object({
     .nullable(),
 })
 
-const confirmationOperationSchema = z.object({
-  type: z.enum([
-    'confirm_acceptance_criteria',
-    'acknowledge_deferral',
-    'guide_to_submit',
-  ]),
+const unknownFieldSchema = z.object({
+  fieldKey: z.string(),
+  scope: z.enum(['PROJECT', 'FLOW']),
   flowKey: z.string().nullable(),
-  notes: z.string().nullable(),
+  reason: z.enum(['unknown', 'skipped', 'deferred']),
 })
 
+const businessLogicResolutionSchema = z.enum([
+  'UNRESOLVED',
+  'PROVIDED',
+  'CONFIRMED_TBD',
+])
+
 /**
- * Single coherent IntelligentIntakeAgent output contract.
- * Conversational text streams from assistantMessage; structured fields apply after validation.
+ * Simplified IntelligentIntakeAgent output contract (Build 8).
  */
 export const intelligentIntakeResultSchema = z.object({
   assistantMessage: z.string(),
+  requestTitle: z.string().nullable(),
   projectUpdates: z.array(fieldUpdateSchema),
   flowOperations: z.array(
     z.object({
       operation: z.enum(['add_flow', 'update_flow']),
       flowKey: z.string().nullable(),
       name: z.string().nullable(),
-      platform: z.enum(['OIC', 'OMFT']).nullable(),
-      requestType: z.enum(['NEW', 'ENHANCEMENT']).nullable(),
+      platform: platformSchema.nullable(),
+      requestType: requestTypeSchema.nullable(),
       fieldUpdates: z.array(fieldUpdateSchema),
     }),
   ),
   pendingFlowDiscoveries: z.array(pendingFlowDiscoverySchema),
-  followUpQuestions: z.array(followUpQuestionSchema).max(2),
-  proposedAcceptanceCriteria: z.array(
-    z.object({
-      flowKey: z.string().nullable(),
-      criteria: z.string(),
-    }),
-  ),
-  confirmationOperations: z.array(confirmationOperationSchema),
+  unknownFields: z.array(unknownFieldSchema).default([]),
+  /**
+   * LLM sufficiency assessment for expectedBusinessLogic.
+   * Null when unchanged this turn. Server persists and owns readiness.
+   */
+  businessLogicResolution: businessLogicResolutionSchema.nullable().default(null),
+  followUpQuestions: z.array(followUpQuestionSchema).max(1),
   ambiguities: z.array(z.string()),
   intakeReady: z.boolean(),
 })
@@ -121,13 +126,14 @@ export const extractionResultSchema = z.object({
       operation: z.enum(['add_flow', 'update_flow']),
       flowKey: z.string().nullable(),
       name: z.string().nullable(),
-      platform: z.enum(['OIC', 'OMFT']).nullable(),
-      requestType: z.enum(['NEW', 'ENHANCEMENT']).nullable(),
+      platform: platformSchema.nullable(),
+      requestType: requestTypeSchema.nullable(),
       fieldUpdates: z.array(fieldUpdateSchema),
     }),
   ),
   pendingFlowDiscoveries: z.array(pendingFlowDiscoverySchema),
   ambiguities: z.array(z.string()),
+  businessLogicResolution: businessLogicResolutionSchema.nullable().optional(),
 })
 
 export type ExtractionResult = z.infer<typeof extractionResultSchema>
@@ -135,6 +141,12 @@ export type ExtractionResult = z.infer<typeof extractionResultSchema>
 /** @deprecated Use ExtractionResult; retained for apply-updates compatibility aliases. */
 export type IntakeTurnResult = ExtractionResult
 
+const UNKNOWN_SENTINEL = '__UNKNOWN__'
+
+/**
+ * Deterministic adapter from simplified AI contract → persistence extraction.
+ * Maps requestTitle and explicit unknown markers onto validated field updates.
+ */
 export function toExtractionResult(
   result: IntelligentIntakeResult,
 ): ExtractionResult {
@@ -143,76 +155,86 @@ export function toExtractionResult(
     ...op,
     fieldUpdates: [...op.fieldUpdates],
   }))
+  const pendingFlowDiscoveries = result.pendingFlowDiscoveries.map((item) => ({
+    ...item,
+    otherFacts: [...item.otherFacts],
+  }))
 
-  for (const proposed of result.proposedAcceptanceCriteria) {
-    if (!proposed.criteria.trim()) continue
-    const flowKey = proposed.flowKey
-    let target = flowOperations.find(
-      (op) =>
-        op.operation === 'update_flow' &&
-        ((flowKey && op.flowKey === flowKey) || (!flowKey && op.flowKey)),
-    )
-    if (!target && flowOperations.length === 1) {
-      target = flowOperations[0]
-    }
-    if (!target) {
-      flowOperations.push({
-        operation: 'update_flow',
-        flowKey,
-        name: null,
-        platform: null,
-        requestType: null,
-        fieldUpdates: [],
-      })
-      target = flowOperations[flowOperations.length - 1]!
-    }
-    const already = target.fieldUpdates.some(
-      (item) => item.fieldKey === 'acceptanceCriteria',
-    )
-    if (!already) {
-      target.fieldUpdates.push({
-        fieldKey: 'acceptanceCriteria',
-        value: proposed.criteria,
+  if (result.requestTitle?.trim()) {
+    const hasTitle = projectUpdates.some((u) => u.fieldKey === 'projectName')
+    if (!hasTitle) {
+      projectUpdates.push({
+        fieldKey: 'projectName',
+        value: result.requestTitle.trim(),
         confidence: 'high',
         explicitCorrection: false,
       })
     }
   }
 
-  for (const confirmation of result.confirmationOperations) {
-    if (confirmation.type !== 'confirm_acceptance_criteria') continue
-    const flowKey = confirmation.flowKey
-    let target = flowOperations.find(
-      (op) =>
-        op.operation === 'update_flow' &&
-        ((flowKey && op.flowKey === flowKey) || (!flowKey && op.flowKey)),
+  let unknownPlatform = false
+  let unknownRequestType = false
+  let businessLogicResolution = result.businessLogicResolution ?? null
+
+  for (const unknown of result.unknownFields ?? []) {
+    if (unknown.scope === 'PROJECT') {
+      if (
+        !projectUpdates.some((u) => u.fieldKey === unknown.fieldKey) &&
+        ['projectCode', 'expectedGoLiveDate', 'expectedBusinessLogic'].includes(
+          unknown.fieldKey,
+        )
+      ) {
+        projectUpdates.push({
+          fieldKey: unknown.fieldKey,
+          value: UNKNOWN_SENTINEL,
+          confidence: 'high',
+          explicitCorrection: true,
+        })
+      }
+      if (unknown.fieldKey === 'expectedBusinessLogic') {
+        businessLogicResolution = 'CONFIRMED_TBD'
+      }
+      continue
+    }
+
+    if (unknown.fieldKey === 'platform') unknownPlatform = true
+    if (unknown.fieldKey === 'flowRequestType') unknownRequestType = true
+  }
+
+  if (
+    !businessLogicResolution &&
+    projectUpdates.some(
+      (update) =>
+        update.fieldKey === 'expectedBusinessLogic' &&
+        String(update.value) === UNKNOWN_SENTINEL,
     )
-    if (!target) {
+  ) {
+    businessLogicResolution = 'CONFIRMED_TBD'
+  }
+
+  if (unknownPlatform || unknownRequestType) {
+    const target =
+      flowOperations.find(
+        (op) => op.operation === 'update_flow' || op.operation === 'add_flow',
+      ) ?? null
+
+    if (target) {
+      if (unknownPlatform && !target.platform) target.platform = 'UNKNOWN'
+      if (unknownRequestType && !target.requestType) target.requestType = 'UNKNOWN'
+    } else if (pendingFlowDiscoveries.length > 0) {
+      const pending = pendingFlowDiscoveries[0]!
+      if (unknownPlatform && pending.platform == null) pending.platform = 'UNKNOWN'
+      if (unknownRequestType && pending.requestType == null) {
+        pending.requestType = 'UNKNOWN'
+      }
+    } else {
       flowOperations.push({
-        operation: 'update_flow',
-        flowKey,
-        name: null,
-        platform: null,
-        requestType: null,
-        fieldUpdates: [
-          {
-            fieldKey: 'acceptanceCriteriaConfirmation',
-            value: true,
-            confidence: 'high',
-            explicitCorrection: true,
-          },
-        ],
-      })
-    } else if (
-      !target.fieldUpdates.some(
-        (item) => item.fieldKey === 'acceptanceCriteriaConfirmation',
-      )
-    ) {
-      target.fieldUpdates.push({
-        fieldKey: 'acceptanceCriteriaConfirmation',
-        value: true,
-        confidence: 'high',
-        explicitCorrection: true,
+        operation: 'add_flow',
+        flowKey: null,
+        name: result.requestTitle?.trim() || 'Integration requirement',
+        platform: unknownPlatform ? 'UNKNOWN' : null,
+        requestType: unknownRequestType ? 'UNKNOWN' : null,
+        fieldUpdates: [],
       })
     }
   }
@@ -220,7 +242,8 @@ export function toExtractionResult(
   return {
     projectUpdates,
     flowOperations,
-    pendingFlowDiscoveries: result.pendingFlowDiscoveries,
+    pendingFlowDiscoveries,
     ambiguities: result.ambiguities,
+    businessLogicResolution,
   }
 }

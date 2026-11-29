@@ -20,6 +20,10 @@ export interface Permissions {
   canManageUsers: boolean
   canConfigureTemplates: boolean
   canAccessObservability: boolean
+  /** AI debugger, evaluations, prompts, configs, feedback workspace */
+  canManageAiAdministration: boolean
+  /** System health AI connectivity test and admin dashboard */
+  canAccessAdminWorkspace: boolean
 }
 
 export function permissionsFor(user: AuthUser): Permissions {
@@ -30,7 +34,6 @@ export function permissionsFor(user: AuthUser): Permissions {
   const isProjectManager = user.role === 'PROJECT_MANAGER'
   const isDeveloper = user.role === 'DEVELOPER'
 
-  const canAdminister = isAdmin || isDevelopmentLead
   const canReadSubmitted =
     isArchitect ||
     isProjectManager ||
@@ -47,10 +50,12 @@ export function permissionsFor(user: AuthUser): Permissions {
     canSubmitOwnRequest: isRequester,
     canReadSubmitted,
     canAssessRequests: isArchitect,
-    canManageUsers: canAdminister,
-    canConfigureTemplates: canAdminister,
-    canAccessObservability:
-      user.canAccessObservability || isDevelopmentLead,
+    canManageUsers: isAdmin,
+    canConfigureTemplates: isAdmin,
+    // Observability and AI admin surfaces are administrator-only (Build 7).
+    canAccessObservability: isAdmin,
+    canManageAiAdministration: isAdmin,
+    canAccessAdminWorkspace: isAdmin,
   }
 }
 
@@ -69,8 +74,9 @@ export function canReadDraft(user: AuthUser, requesterId: string): boolean {
 /** Drafts are private; submitted (and later) requests are visible to authorized roles. */
 export function canReadRequest(
   user: AuthUser,
-  request: { requesterId: string; status: string },
+  request: { requesterId: string; status: string; isEvaluation?: boolean },
 ): boolean {
+  if (request.isEvaluation) return false
   if (request.status === 'DRAFT') {
     return canReadDraft(user, request.requesterId)
   }
@@ -81,8 +87,9 @@ export function canReadRequest(
 
 export function canSubmitRequest(
   user: AuthUser,
-  request: { requesterId: string; status: string },
+  request: { requesterId: string; status: string; isEvaluation?: boolean },
 ): boolean {
+  if (request.isEvaluation) return false
   return (
     permissionsFor(user).canSubmitOwnRequest &&
     user.id === request.requesterId &&

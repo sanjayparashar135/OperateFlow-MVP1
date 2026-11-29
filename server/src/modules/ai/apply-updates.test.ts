@@ -81,7 +81,7 @@ describe('AI apply-updates refinement', () => {
             explicitCorrection: false,
           },
           {
-            fieldKey: 'valueStatement',
+            fieldKey: 'expectedBusinessLogic',
             value:
               'Automate asset synchronization to improve financial asset record accuracy and eliminate manual processing.',
             confidence: 'high',
@@ -93,7 +93,7 @@ describe('AI apply-updates refinement', () => {
 
     expect(result.errors).toEqual([])
     expect(result.appliedProjectKeys).toEqual(
-      expect.arrayContaining(['projectName', 'valueStatement']),
+      expect.arrayContaining(['projectName', 'expectedBusinessLogic']),
     )
 
     const refreshed = await prisma.intakeRequest.findUniqueOrThrow({
@@ -101,7 +101,7 @@ describe('AI apply-updates refinement', () => {
     })
     const values = refreshed.projectValues as Record<string, unknown>
     expect(values.projectName).toBe('Asset Management Modernization')
-    expect(String(values.valueStatement)).toContain('asset synchronization')
+    expect(String(values.expectedBusinessLogic)).toContain('asset synchronization')
   })
 
   it('B: keeps source/target as pending without creating an invalid flow', async () => {
@@ -166,10 +166,88 @@ describe('AI apply-updates refinement', () => {
     const flow = await prisma.intakeFlow.findFirstOrThrow({
       where: { requestId: draft.id },
     })
+    expect(flow.platform).toBe('OIC')
+    expect(flow.requestType).toBe('NEW')
     const values = flow.values as Record<string, unknown>
-    expect(values.providerSystems).toBe('Maximo')
-    expect(values.consumerSystems).toBe('Oracle ERP')
-    expect(String(values.businessProcessContext)).toContain('discrepancies')
+    expect(String(values.notes ?? '')).toMatch(/Maximo|Oracle ERP|discrepancies/i)
+
+    const request = await prisma.intakeRequest.findUniqueOrThrow({
+      where: { id: draft.id },
+    })
+    const project = request.projectValues as Record<string, unknown>
+    expect(String(project.expectedBusinessLogic ?? '')).toMatch(
+      /Maximo|Oracle ERP|discrepancies/i,
+    )
+  })
+
+  it('materializes OMFT independently when request type is still unknown', async () => {
+    const draft = await newDraft()
+    const first = await applyIntakeTurnUpdates(
+      prisma,
+      draft.id,
+      draft.contentRevision,
+      extraction({
+        pendingFlowDiscoveries: [
+          {
+            provisionalKey: 'payroll-ft',
+            name: 'Workday to HCM payroll file transfer',
+            sourceSystem: 'Workday',
+            targetSystem: 'HCM',
+            businessProblem: 'Automate payroll file transfer.',
+            notes: null,
+            platform: 'OMFT',
+            requestType: null,
+            otherFacts: [],
+          },
+        ],
+      }),
+    )
+
+    expect(first.errors).toEqual([])
+    expect(first.appliedFlowKeys.length).toBe(1)
+
+    const flowAfterOmft = await prisma.intakeFlow.findFirstOrThrow({
+      where: { requestId: draft.id },
+    })
+    expect(flowAfterOmft.platform).toBe('OMFT')
+    expect(flowAfterOmft.requestType).toBe('UNKNOWN')
+    const values = flowAfterOmft.values as Record<string, unknown>
+    expect(values._unresolvedRequestType).toBe(true)
+
+    const refreshed = await prisma.intakeRequest.findUniqueOrThrow({
+      where: { id: draft.id },
+    })
+    const second = await applyIntakeTurnUpdates(
+      prisma,
+      draft.id,
+      refreshed.contentRevision,
+      extraction({
+        flowOperations: [
+          {
+            operation: 'update_flow',
+            flowKey: flowAfterOmft.flowKey,
+            name: flowAfterOmft.name,
+            platform: null,
+            requestType: 'NEW',
+            fieldUpdates: [],
+          },
+        ],
+      }),
+    )
+
+    expect(second.errors).toEqual([])
+    const flowAfterType = await prisma.intakeFlow.findFirstOrThrow({
+      where: { requestId: draft.id },
+    })
+    expect(flowAfterType.platform).toBe('OMFT')
+    expect(flowAfterType.requestType).toBe('NEW')
+    expect(
+      (flowAfterType.values as Record<string, unknown>)._unresolvedRequestType,
+    ).toBeUndefined()
+    const flowCount = await prisma.intakeFlow.count({
+      where: { requestId: draft.id },
+    })
+    expect(flowCount).toBe(1)
   })
 
   it('G: user corrections update the appropriate fields', async () => {
@@ -244,7 +322,7 @@ describe('AI apply-updates refinement', () => {
     const draft = await newDraft()
     await updateProjectValues(prisma, draft.id, {
       projectName: 'Asset Management Modernization',
-      valueStatement: 'Keep this value',
+      expectedBusinessLogic: 'Keep this value',
     })
     const current = await prisma.intakeRequest.findUniqueOrThrow({
       where: { id: draft.id },
@@ -272,7 +350,7 @@ describe('AI apply-updates refinement', () => {
     })
     const values = refreshed.projectValues as Record<string, unknown>
     expect(values.projectName).toBe('Asset Management Modernization')
-    expect(values.valueStatement).toBe('Keep this value')
+    expect(values.expectedBusinessLogic).toBe('Keep this value')
   })
 
   it('I: multiple integration flows remain distinguishable', async () => {
@@ -291,8 +369,8 @@ describe('AI apply-updates refinement', () => {
             requestType: 'NEW',
             fieldUpdates: [
               {
-                fieldKey: 'providerSystems',
-                value: 'Workday',
+                fieldKey: 'notes',
+                value: 'Workday employees',
                 confidence: 'high',
                 explicitCorrection: false,
               },
@@ -306,8 +384,8 @@ describe('AI apply-updates refinement', () => {
             requestType: 'NEW',
             fieldUpdates: [
               {
-                fieldKey: 'providerSystems',
-                value: 'Maximo',
+                fieldKey: 'notes',
+                value: 'Maximo assets',
                 confidence: 'high',
                 explicitCorrection: false,
               },
@@ -329,13 +407,13 @@ describe('AI apply-updates refinement', () => {
     ])
     expect(
       (flows.find((flow) => flow.name === 'HR Sync')?.values as Record<string, unknown>)
-        .providerSystems,
-    ).toBe('Workday')
+        .notes,
+    ).toBe('Workday employees')
     expect(
       (flows.find((flow) => flow.name === 'Asset Sync')?.values as Record<
         string,
         unknown
-      >).providerSystems,
-    ).toBe('Maximo')
+      >).notes,
+    ).toBe('Maximo assets')
   })
 })

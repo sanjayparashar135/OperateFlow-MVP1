@@ -2,10 +2,12 @@ import type { Prisma } from '../../generated/prisma/client.js'
 import type { Env } from '../../config/env.js'
 import { isOpenAiConfigured } from '../../config/env.js'
 import type { PrismaClient } from '../../db/prisma.js'
+import type { AgentRuntimeOverrides } from './agents.js'
 import {
   classifyIntent,
   streamIntelligentIntakeAgent,
 } from './agents.js'
+import { maybeCaptureDebugPayload } from '../ai-admin/debug-capture.js'
 import { applyIntakeTurnUpdates, type ApplyResult } from './apply-updates.js'
 import { sanitizeExtractionAssumptions } from './assumption-guard.js'
 import {
@@ -13,13 +15,16 @@ import {
   toBusinessApplyMessage,
 } from './field-aliases.js'
 import { enrichExtractionFromUserMessage } from './extraction-enrichment.js'
+import { applyExplicitSkipRemaining } from './skip-remaining.js'
 import {
   explicitlyRequestsReview,
   isSimpleAcknowledgement,
 } from './acknowledgements.js'
 import {
+  summarizeIntakeReadinessFromContext,
+} from './field-resolution.js'
+import {
   INTAKE_COMPLETE_MESSAGE,
-  isAcceptanceCriteriaConfirmed,
   isIntakeSubmissionReady,
 } from './next-question-planner.js'
 import {
@@ -77,17 +82,6 @@ export function routeIntent(intent: IntentClassification): RouteDecision {
     default:
       return 'unrelated'
   }
-}
-
-function hasUnconfirmedAcceptanceCriteria(context: {
-  request: { flows: Array<{ values: Record<string, unknown> }> }
-}): boolean {
-  return context.request.flows.some(
-    (flow) =>
-      typeof flow.values.acceptanceCriteria === 'string' &&
-      flow.values.acceptanceCriteria.trim().length > 0 &&
-      !isAcceptanceCriteriaConfirmed(flow.values.acceptanceCriteria),
-  )
 }
 
 function emptyApplySummary(): ApplyResult {
@@ -200,24 +194,42 @@ async function* yieldFromDeltaQueue(
 const UNRELATED_FALLBACK =
   'I can help capture integration intake requirements for this project. Share the business goal, systems involved, or any flows you already know about.'
 
-export async function* processIntakeMessageEvents(input: {
+export interface ProcessIntakeOptions {
   prisma: PrismaClient
   env: Env
   requestId: string
   userId: string
   correlationId: string
   userMessage: string
-}): AsyncGenerator<IntakeStreamEvent> {
+  executionType?: 'BUSINESS' | 'EVALUATION' | 'DEBUG_REPLAY' | 'CANDIDATE_TEST'
+  evaluationRunId?: string
+  runtimeOverrides?: AgentRuntimeOverrides
+  /** When true, skip appending user/assistant messages (replay isolation). */
+  skipConversationPersist?: boolean
+  /** When true, run validation but do not write draft changes. */
+  skipDraftPersist?: boolean
+}
+
+export async function* processIntakeMessageEvents(
+  input: ProcessIntakeOptions,
+): AsyncGenerator<IntakeStreamEvent> {
   const turnStartedAt = Date.now()
   const conversation = await getOrCreateConversation(
     input.prisma,
     input.requestId,
   )
-  const userMessage = await appendUserMessageForTurn(
-    input.prisma,
-    conversation.id,
-    input.userMessage,
-  )
+  const userMessage = input.skipConversationPersist
+    ? {
+        id: `ephemeral-user-${Date.now()}`,
+        role: 'USER' as const,
+        content: input.userMessage,
+        createdAt: new Date(),
+      }
+    : await appendUserMessageForTurn(
+        input.prisma,
+        conversation.id,
+        input.userMessage,
+      )
   yield {
     type: 'user_message',
     message: serializeMessage(userMessage) as {
@@ -228,11 +240,22 @@ export async function* processIntakeMessageEvents(input: {
     },
   }
 
+  const requestMeta = await input.prisma.intakeRequest.findUnique({
+    where: { id: input.requestId },
+    select: { templateVersion: true, isEvaluation: true },
+  })
+
   const trace = await startTrace(input.prisma, {
     correlationId: input.correlationId,
     userId: input.userId,
     workflowName: 'intelligent_intake_turn',
     requestId: input.requestId,
+    conversationId: conversation.id,
+    executionType:
+      input.executionType ??
+      (requestMeta?.isEvaluation ? 'EVALUATION' : 'BUSINESS'),
+    evaluationRunId: input.evaluationRunId,
+    templateVersion: requestMeta?.templateVersion,
   })
 
   try {
@@ -290,6 +313,9 @@ export async function* processIntakeMessageEvents(input: {
       await finishTrace(input.prisma, trace.id, {
         status: 'SUCCEEDED',
         usdToCad: input.env.OPENAI_USD_TO_CAD,
+        conversationId: conversation.id,
+        agentName: 'GreetingHandler',
+        timeToFirstVisibleMs: 0,
       })
       const refreshed = await loadIntakeAiContext(input.prisma, input.requestId)
       yield {
@@ -324,7 +350,6 @@ export async function* processIntakeMessageEvents(input: {
     const acknowledgement = isSimpleAcknowledgement(input.userMessage)
     const wantsExplicitReview = explicitlyRequestsReview(input.userMessage)
     const submissionReadyBefore = isIntakeSubmissionReady(context)
-    const awaitingAcConfirmation = hasUnconfirmedAcceptanceCriteria(context)
 
     // Contextual acknowledgements ("looks good") are not technical reviews.
     if (acknowledgement && !wantsExplicitReview && submissionReadyBefore) {
@@ -350,6 +375,9 @@ export async function* processIntakeMessageEvents(input: {
       await finishTrace(input.prisma, trace.id, {
         status: 'SUCCEEDED',
         usdToCad: input.env.OPENAI_USD_TO_CAD,
+        conversationId: conversation.id,
+        agentName: 'IntakeCompleteHandler',
+        timeToFirstVisibleMs: 0,
       })
       const refreshed = await loadIntakeAiContext(input.prisma, input.requestId)
       yield {
@@ -406,9 +434,7 @@ export async function* processIntakeMessageEvents(input: {
       intent = {
         intent: 'additional_information',
         confidence: 1,
-        rationale: awaitingAcConfirmation
-          ? 'Contextual confirmation of proposed acceptance criteria'
-          : 'Contextual acknowledgement — continue intake, not review',
+        rationale: 'Contextual acknowledgement — continue intake, not review',
         targetsExistingFlowKey: null,
         mentionsNewFlow: false,
         generalResponse: null,
@@ -425,6 +451,7 @@ export async function* processIntakeMessageEvents(input: {
         userMessage: input.userMessage,
         draftSummary: classifierContext.draftSummary,
         recentConversation: classifierContext.recentConversation,
+        runtimeOverrides: input.runtimeOverrides,
       })
       llmCallCount += 1
       route = routeIntent(intent)
@@ -455,6 +482,9 @@ export async function* processIntakeMessageEvents(input: {
     let responseOptions: ResponseOptionGroup[] = []
     let intakeReady = false
     let selectedQuestionIds: string[] = []
+    let resolvedPromptVersion: string | null = null
+    let resolvedModelConfigVersion: string | null = null
+    let intakeAgentSpanId: string | null = null
 
     if (route === 'unrelated' || route === 'general') {
       assistantMessage =
@@ -473,6 +503,7 @@ export async function* processIntakeMessageEvents(input: {
           intent,
           turnContext: buildIntelligentIntakeContextPayload(context),
           onDelta: pushDelta,
+          runtimeOverrides: input.runtimeOverrides,
         }),
       )
       llmCallCount += 1
@@ -480,10 +511,18 @@ export async function* processIntakeMessageEvents(input: {
       timeToFirstTokenMs = streamed.timeToFirstTokenMs
       ambiguities = streamed.result.ambiguities
       intakeReady = streamed.result.intakeReady
+      resolvedPromptVersion = streamed.promptVersion
+      resolvedModelConfigVersion = streamed.modelConfigVersion
 
+      const readinessBeforeTurn = summarizeIntakeReadinessFromContext(context)
+      const intakeResult = applyExplicitSkipRemaining(
+        input.userMessage,
+        streamed.result,
+        readinessBeforeTurn,
+      )
       const assumptionSafe = sanitizeExtractionAssumptions(
         input.userMessage,
-        toExtractionResult(streamed.result),
+        toExtractionResult(intakeResult),
       )
       const aliasNormalized = normalizeExtractionFieldAliases(assumptionSafe)
       const extraction = enrichExtractionFromUserMessage(
@@ -499,14 +538,81 @@ export async function* processIntakeMessageEvents(input: {
         operationType: 'deterministic',
       })
       try {
-        applySummary = await applyIntakeTurnUpdates(
-          input.prisma,
-          input.requestId,
-          context.request.contentRevision,
-          extraction,
-          context.pendingFlowDiscoveries,
-        )
+        const readinessBefore = summarizeIntakeReadinessFromContext(context)
+        const draftBefore = {
+          projectValues: context.request.projectValues,
+          flows: context.request.flows.map((flow) => ({
+            flowKey: flow.flowKey,
+            platform: flow.platform,
+            requestType: flow.requestType,
+            values: flow.values,
+          })),
+          fieldResolution: readinessBefore.fields,
+          unresolvedFields: readinessBefore.unresolvedFields,
+          intakeReady: readinessBefore.intakeReady,
+        }
+
+        if (input.skipDraftPersist) {
+          applySummary = {
+            ...emptyApplySummary(),
+            proposedProjectUpdateCount:
+              extraction.projectUpdates?.length ?? 0,
+            proposedFlowUpdateCount:
+              extraction.flowOperations?.reduce(
+                (sum, op) =>
+                  sum +
+                  (('fieldUpdates' in op && Array.isArray(op.fieldUpdates)
+                    ? op.fieldUpdates.length
+                    : 0) as number),
+                0,
+              ) ?? 0,
+            skipped: ['Replay isolation: draft persistence disabled'],
+          }
+        } else {
+          applySummary = await applyIntakeTurnUpdates(
+            input.prisma,
+            input.requestId,
+            context.request.contentRevision,
+            extraction,
+            context.pendingFlowDiscoveries,
+          )
+        }
         const outcome = extractionOutcome(applySummary)
+        const afterContext = input.skipDraftPersist
+          ? context
+          : await loadIntakeAiContext(input.prisma, input.requestId)
+        if (!input.skipDraftPersist) {
+          afterContext.pendingFlowDiscoveries =
+            applySummary.pendingFlowDiscoveries
+        }
+        const readinessAfter =
+          summarizeIntakeReadinessFromContext(afterContext)
+        const persistenceSummary = {
+          before: draftBefore,
+          after: {
+            projectValues: afterContext.request.projectValues,
+            flows: afterContext.request.flows.map((flow) => ({
+              flowKey: flow.flowKey,
+              name: flow.name,
+              platform: flow.platform,
+              requestType: flow.requestType,
+              values: flow.values,
+            })),
+            fieldResolution: readinessAfter.fields,
+            unresolvedFields: readinessAfter.unresolvedFields,
+            intakeReady: readinessAfter.intakeReady,
+          },
+          aiProposed: {
+            projectUpdates: extraction.projectUpdates,
+            flowOperations: extraction.flowOperations,
+            pendingFlowDiscoveries: extraction.pendingFlowDiscoveries,
+            unknownFields: intakeResult.unknownFields,
+            intakeReady: streamed.result.intakeReady,
+          },
+          applySummary,
+          outcome,
+          serverReadiness: readinessAfter,
+        }
         await finishSpan(input.prisma, persistSpan.id, {
           status: applySummary.errors.length > 0 ? 'FAILED' : 'SUCCEEDED',
           usdToCad: input.env.OPENAI_USD_TO_CAD,
@@ -532,8 +638,37 @@ export async function* processIntakeMessageEvents(input: {
             remappedFieldAliases: aliasNormalized.remapped,
             invalidFieldAliases: aliasNormalized.invalid,
             rawApplyErrors: applySummary.errors,
+            skipDraftPersist: Boolean(input.skipDraftPersist),
           },
         })
+
+        const llmSpans = await input.prisma.aiSpan.findMany({
+          where: {
+            traceId: trace.id,
+            name: 'IntelligentIntakeAgent',
+            operationType: 'llm',
+          },
+          orderBy: { startedAt: 'desc' },
+          take: 1,
+        })
+        intakeAgentSpanId = llmSpans[0]?.id ?? null
+        if (intakeAgentSpanId) {
+          await maybeCaptureDebugPayload(input.prisma, {
+            spanId: intakeAgentSpanId,
+            traceId: trace.id,
+            force: input.runtimeOverrides?.forceDebugCapture,
+            validationSummary: {
+              remappedFieldAliases: aliasNormalized.remapped,
+              invalidFieldAliases: aliasNormalized.invalid,
+              rejected: applySummary.rejected,
+              skipped: applySummary.skipped,
+              errors: applySummary.errors,
+              validationFailureCategories:
+                applySummary.validationFailureCategories,
+            },
+            persistenceSummary,
+          })
+        }
       } catch (error) {
         const sanitized = sanitizeProviderError(error)
         await finishSpan(input.prisma, persistSpan.id, {
@@ -564,22 +699,19 @@ export async function* processIntakeMessageEvents(input: {
         ],
       }
 
-      const submissionReadyAfter = isIntakeSubmissionReady(refreshedContext)
-      intakeReady = intakeReady || submissionReadyAfter
+      // Server owns readiness — never promote from the LLM alone.
+      const readiness = summarizeIntakeReadinessFromContext(refreshedContext)
+      intakeReady = readiness.intakeReady
 
+      const followUps = intakeResult.followUpQuestions.slice(0, 1)
       responseOptions = buildResponseOptionGroupsFromIntake({
-        followUpQuestions: streamed.result.followUpQuestions,
+        followUpQuestions: intakeReady ? [] : followUps,
         intakeReady,
-        confirmationOperations: streamed.result.confirmationOperations,
       })
       selectedQuestionIds = [
-        ...streamed.result.followUpQuestions.map((q) => q.questionId),
+        ...followUps.map((q) => q.questionId),
         ...responseOptions.map((group) => group.questionId),
       ]
-
-      if (intakeReady && !assistantMessage.includes('ready')) {
-        // Keep the model message; options already guide to submit.
-      }
 
       if (responseOptions.length > 0) {
         yield { type: 'response_options', groups: responseOptions }
@@ -632,15 +764,30 @@ export async function* processIntakeMessageEvents(input: {
       totalDurationMs: Date.now() - turnStartedAt,
     }
 
-    const assistant = await appendMessage(input.prisma, conversation.id, {
-      role: 'ASSISTANT',
-      content: assistantMessage,
-      metadata: messageMetadata,
-    })
+    const assistant = input.skipConversationPersist
+      ? {
+          id: `ephemeral-assistant-${Date.now()}`,
+          role: 'ASSISTANT' as const,
+          content: assistantMessage,
+          createdAt: new Date(),
+        }
+      : await appendMessage(input.prisma, conversation.id, {
+          role: 'ASSISTANT',
+          content: assistantMessage,
+          metadata: messageMetadata,
+        })
 
     await finishTrace(input.prisma, trace.id, {
       status: applySummary.errors.length > 0 ? 'PARTIAL' : 'SUCCEEDED',
       usdToCad: input.env.OPENAI_USD_TO_CAD,
+      timeToFirstVisibleMs: timeToFirstTokenMs,
+      promptVersion: resolvedPromptVersion,
+      modelConfigVersion: resolvedModelConfigVersion,
+      agentName:
+        route === 'intake_turn'
+          ? 'IntelligentIntakeAgent'
+          : 'IntentClassificationAgent',
+      conversationId: conversation.id,
     })
 
     const refreshed = await loadIntakeAiContext(input.prisma, input.requestId)
@@ -695,14 +842,7 @@ export async function* processIntakeMessageEvents(input: {
 }
 
 /** Non-streaming wrapper for tests and JSON clients. */
-export async function processIntakeMessage(input: {
-  prisma: PrismaClient
-  env: Env
-  requestId: string
-  userId: string
-  correlationId: string
-  userMessage: string
-}) {
+export async function processIntakeMessage(input: ProcessIntakeOptions) {
   let done: Extract<IntakeStreamEvent, { type: 'assistant_done' }> | null = null
   let errorEvent: Extract<IntakeStreamEvent, { type: 'error' }> | null = null
 

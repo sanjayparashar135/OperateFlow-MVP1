@@ -131,7 +131,7 @@ describe('draft lifecycle refinement', () => {
     expect(afterSecond).toBe(before + 2)
   })
 
-  it('reports 0% completeness for a newly created empty draft', async () => {
+  it('reports 100% completeness for a newly created empty draft (all fields optional)', async () => {
     const cookie = await login(requesterEmail)
     const created = await app.inject({
       method: 'POST',
@@ -149,8 +149,8 @@ describe('draft lifecycle refinement', () => {
       request: { completenessPercent: number }
       completeness: { percent: number }
     }
-    expect(body.request.completenessPercent).toBe(0)
-    expect(body.completeness.percent).toBe(0)
+    expect(body.request.completenessPercent).toBe(100)
+    expect(body.completeness.percent).toBe(100)
   })
 
   it('allows draft owner to delete a draft and blocks other requesters', async () => {

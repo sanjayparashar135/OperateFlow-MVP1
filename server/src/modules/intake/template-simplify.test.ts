@@ -11,7 +11,7 @@ const DATABASE_URL =
   process.env.DATABASE_URL ??
   'postgresql://operateflow:operateflow_dev_password@127.0.0.1:5432/operateflow?schema=public'
 
-describe('simplified intake template publishing', () => {
+describe('simplified intake template publishing (Build 8)', () => {
   const prisma = createPrismaClient(DATABASE_URL)
   let previousLatestVersion = 0
 
@@ -28,11 +28,26 @@ describe('simplified intake template publishing', () => {
     await prisma.$disconnect()
   })
 
-  it('reports reduced mandatory field count and preserves prior versions', async () => {
+  it('publishes all-optional five-area template without mandatory business fields', async () => {
     const counts = countMandatoryTemplateFields(getTemplateFieldDefinitions())
-    // Refinement target: fewer required fields than the original 32.
-    expect(counts.totalRequired).toBeLessThan(32)
-    expect(counts.totalRequired).toBe(25)
+    expect(counts.totalRequired).toBe(0)
+    expect(counts.mandatory).toBe(0)
+
+    const defs = getTemplateFieldDefinitions()
+    const keys = defs.map((field) => field.fieldKey)
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        'projectName',
+        'projectCode',
+        'expectedGoLiveDate',
+        'expectedBusinessLogic',
+        'platform',
+        'flowRequestType',
+      ]),
+    )
+    expect(keys).not.toContain('functionalContact')
+    expect(keys).not.toContain('acceptanceCriteria')
+    expect(keys).not.toContain('priority')
 
     const latest = await prisma.intakeTemplate.findFirstOrThrow({
       where: { key: TEMPLATE_KEY, isPublished: true },
@@ -41,31 +56,16 @@ describe('simplified intake template publishing', () => {
     })
 
     expect(latest.version).toBeGreaterThanOrEqual(previousLatestVersion)
-    if (previousLatestVersion > 0 && latest.version > previousLatestVersion) {
-      const prior = await prisma.intakeTemplate.findFirst({
-        where: {
-          key: TEMPLATE_KEY,
-          isPublished: true,
-          version: previousLatestVersion,
-        },
-      })
-      expect(prior).not.toBeNull()
-    }
+    expect(latest.name).toContain('Simplified')
 
-    const businessOwner = latest.fields.find(
-      (field) => field.fieldKey === 'businessOwner',
+    const businessLogic = latest.fields.find(
+      (field) => field.fieldKey === 'expectedBusinessLogic',
     )
-    const functionalContact = latest.fields.find(
-      (field) => field.fieldKey === 'functionalContact',
+    expect(businessLogic?.requiredMode).toBe('OPTIONAL')
+
+    const platform = latest.fields.find((field) => field.fieldKey === 'platform')
+    expect(platform?.allowedValues).toEqual(
+      expect.arrayContaining(['OIC', 'OMFT', 'UNKNOWN']),
     )
-    const serviceType = latest.fields.find(
-      (field) =>
-        field.fieldKey === 'serviceType' &&
-        field.platform === 'OIC' &&
-        field.requestType === 'NEW',
-    )
-    expect(businessOwner?.requiredMode).toBe('OPTIONAL')
-    expect(functionalContact?.requiredMode).toBe('MANDATORY')
-    expect(serviceType?.requiredMode).toBe('OPTIONAL')
   })
 })

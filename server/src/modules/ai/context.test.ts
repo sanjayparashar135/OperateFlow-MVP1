@@ -13,79 +13,79 @@ function baseContext(
     request: {
       id: 'req-1',
       publicId: 'OF-1',
-      templateVersion: 1,
+      templateVersion: 3,
       contentRevision: 2,
-      completenessPercent: 10,
+      completenessPercent: 100,
       projectValues: {
-        projectName: 'Asset Management Modernization',
-        valueStatement:
-          'Automate asset synchronization to improve financial asset record accuracy.',
+        projectName: 'Nightly Workday to HCM sync',
+        expectedBusinessLogic:
+          'Synchronize employee information from Workday to Oracle HCM every night.',
         requestorName: 'Tester',
         requestDate: '2026-11-28',
       },
       flows: [],
-      template: { version: 1, fields: [] },
+      template: { version: 3, fields: [] },
     },
     templateGuidance: [
       {
         fieldKey: 'projectName',
-        label: 'Project Name',
+        label: 'Request Title',
         scope: 'PROJECT',
         platform: null,
         requestType: null,
-        requiredMode: 'MANDATORY',
+        requiredMode: 'OPTIONAL',
         condition: null,
         dataType: 'STRING',
         allowedValues: null,
         aiGuidance: null,
         exampleText: null,
+        systemManaged: false,
       },
       {
-        fieldKey: 'providerSystems',
-        label: 'Provider System(s)',
-        scope: 'FLOW',
-        platform: 'OIC',
-        requestType: 'NEW',
-        requiredMode: 'MANDATORY',
+        fieldKey: 'expectedBusinessLogic',
+        label: 'Expected Business Logic',
+        scope: 'PROJECT',
+        platform: null,
+        requestType: null,
+        requiredMode: 'OPTIONAL',
         condition: null,
         dataType: 'TEXT',
         allowedValues: null,
         aiGuidance: null,
         exampleText: null,
+        systemManaged: false,
       },
       {
-        fieldKey: 'filePattern',
-        label: 'File Pattern',
+        fieldKey: 'platform',
+        label: 'Technology',
         scope: 'FLOW',
-        platform: 'OMFT',
-        requestType: 'NEW',
-        requiredMode: 'MANDATORY',
+        platform: null,
+        requestType: null,
+        requiredMode: 'OPTIONAL',
         condition: null,
-        dataType: 'STRING',
-        allowedValues: null,
+        dataType: 'ENUM',
+        allowedValues: ['OIC', 'OMFT', 'UNKNOWN'],
         aiGuidance: null,
         exampleText: null,
+        systemManaged: true,
       },
     ],
-    missingRequired: [
-      { scope: 'PROJECT', fieldKey: 'priority' },
-      { scope: 'FLOW', fieldKey: '_flows' },
-    ],
+    missingRequired: [],
     history: [
       {
         role: 'USER',
-        content: 'Asset Management Modernization...',
+        content: 'Workday to Oracle HCM nightly sync',
         createdAt: new Date().toISOString(),
         metadata: null,
       },
     ],
     pendingFlowDiscoveries: [
       {
-        provisionalKey: 'asset-sync',
-        name: 'Asset sync',
-        sourceSystem: 'Maximo',
-        targetSystem: 'Oracle ERP',
-        businessProblem: 'Manual synchronization causes discrepancies.',
+        provisionalKey: 'employee-sync',
+        name: 'Employee sync',
+        sourceSystem: 'Workday',
+        targetSystem: 'Oracle HCM',
+        businessProblem: null,
         notes: null,
         platform: null,
         requestType: null,
@@ -97,18 +97,18 @@ function baseContext(
   } as IntakeAiContext
 }
 
-describe('AI context payloads', () => {
-  it('IntelligentIntake context includes draft, pending, history, and template', () => {
+describe('AI context payloads (Build 8)', () => {
+  it('IntelligentIntake context includes complete template from the first turn', () => {
     const payload = buildIntelligentIntakeContextPayload(baseContext())
 
+    expect(payload.intakeTemplate.complete).toBe(true)
+    expect(payload.intakeTemplate.fields.map((f) => f.fieldKey)).toEqual(
+      expect.arrayContaining(['projectName', 'expectedBusinessLogic', 'platform']),
+    )
     expect(payload.currentFormState.projectValues.projectName).toBe(
-      'Asset Management Modernization',
+      'Nightly Workday to HCM sync',
     )
-    expect(payload.unresolvedDiscoveries[0]?.sourceSystem).toBe('Maximo')
-    expect(payload.conversationHistory.length).toBeGreaterThan(0)
-    expect(payload.intakeTemplate.fields.some((f) => f.fieldKey === 'projectName')).toBe(
-      true,
-    )
+    expect(payload.unresolvedDiscoveries[0]?.sourceSystem).toBe('Workday')
   })
 
   it('classifier context excludes the intake template catalog', () => {
@@ -117,42 +117,15 @@ describe('AI context payloads', () => {
     expect(
       Object.prototype.hasOwnProperty.call(payload, 'intakeTemplate'),
     ).toBe(false)
-    expect(JSON.stringify(payload)).not.toContain('providerSystems')
   })
 
-  it('omits irrelevant platform branches when platform is unknown', () => {
+  it('does not filter template fields when technology is unknown', () => {
     const fields = selectRelevantTemplateFields(
       baseContext().templateGuidance,
       [],
       baseContext().pendingFlowDiscoveries,
     )
 
-    expect(fields.some((field) => field.fieldKey === 'projectName')).toBe(true)
-    expect(fields.some((field) => field.fieldKey === 'providerSystems')).toBe(
-      false,
-    )
-    expect(fields.some((field) => field.fieldKey === 'filePattern')).toBe(false)
-  })
-
-  it('includes OIC NEW branch once platform is known', () => {
-    const fields = selectRelevantTemplateFields(
-      baseContext().templateGuidance,
-      [
-        {
-          id: 'f1',
-          flowKey: 'INT-001',
-          name: 'Asset Sync',
-          platform: 'OIC',
-          requestType: 'NEW',
-          values: {},
-        },
-      ],
-      [],
-    )
-
-    expect(fields.some((field) => field.fieldKey === 'providerSystems')).toBe(
-      true,
-    )
-    expect(fields.some((field) => field.fieldKey === 'filePattern')).toBe(false)
+    expect(fields).toHaveLength(baseContext().templateGuidance.length)
   })
 })

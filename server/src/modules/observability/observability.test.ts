@@ -55,9 +55,9 @@ describe('observability authorization', () => {
           canAccessObservability: false,
         },
         {
-          email: `lead-obs-${suffix}@example.com`,
-          name: 'Lead',
-          role: 'DEVELOPMENT_LEAD',
+          email: `admin-obs-${suffix}@example.com`,
+          name: 'Admin',
+          role: 'ADMINISTRATOR',
           passwordHash,
           canAccessObservability: true,
         },
@@ -85,7 +85,7 @@ describe('observability authorization', () => {
     return cookieFrom(response)
   }
 
-  it('rejects unauthorized observability access and allows Development Lead', async () => {
+  it('rejects unauthorized observability access and allows OperateFlow Administrator', async () => {
     const requesterCookie = await login(`req-obs-${suffix}@example.com`)
     const denied = await app.inject({
       method: 'GET',
@@ -94,11 +94,11 @@ describe('observability authorization', () => {
     })
     expect(denied.statusCode).toBe(403)
 
-    const leadCookie = await login(`lead-obs-${suffix}@example.com`)
+    const adminCookie = await login(`admin-obs-${suffix}@example.com`)
     const allowed = await app.inject({
       method: 'GET',
       url: '/api/v1/observability/overview',
-      headers: { cookie: leadCookie },
+      headers: { cookie: adminCookie },
     })
     expect(allowed.statusCode).toBe(200)
     expect(

@@ -27,14 +27,11 @@ export type ResponseOptionGroup = z.infer<typeof responseOptionGroupSchema>
  * clickable option groups that belong to those questions.
  */
 export function buildResponseOptionGroupsFromIntake(
-  result: Pick<
-    IntelligentIntakeResult,
-    'followUpQuestions' | 'intakeReady' | 'confirmationOperations'
-  >,
+  result: Pick<IntelligentIntakeResult, 'followUpQuestions' | 'intakeReady'>,
 ): ResponseOptionGroup[] {
   const groups: ResponseOptionGroup[] = []
 
-  for (const question of result.followUpQuestions.slice(0, 2)) {
+  for (const question of result.followUpQuestions.slice(0, 1)) {
     if (!question.options || question.options.length === 0) continue
     const parsed = responseOptionGroupSchema.safeParse({
       questionId: question.questionId || `q-${groups.length + 1}`,
@@ -49,13 +46,10 @@ export function buildResponseOptionGroupsFromIntake(
     }
   }
 
-  const guideToSubmit =
-    result.intakeReady ||
-    result.confirmationOperations.some(
-      (item) => item.type === 'guide_to_submit',
-    )
-
-  if (guideToSubmit && !groups.some((group) => group.questionId === 'intake-complete')) {
+  if (
+    result.intakeReady &&
+    !groups.some((group) => group.questionId === 'intake-complete')
+  ) {
     groups.push(buildIntakeCompleteOptionGroup())
   }
 

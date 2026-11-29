@@ -77,7 +77,8 @@ async function nextFlowKey(
   requestId: string,
   platform: IntegrationPlatform,
 ): Promise<string> {
-  const prefix = platform === 'OIC' ? 'INT' : 'FT'
+  const prefix =
+    platform === 'OIC' ? 'INT' : platform === 'OMFT' ? 'FT' : 'REQ'
   const existing = await prisma.intakeFlow.count({
     where: { requestId, platform },
   })
@@ -129,9 +130,12 @@ export async function recomputeCompleteness(
 export async function createDraftRequest(
   prisma: PrismaClient,
   user: { id: string; name: string },
+  options?: { isEvaluation?: boolean; publicIdPrefix?: string },
 ) {
   const template = await getLatestPublishedTemplate(prisma)
-  const publicId = await nextPublicId(prisma)
+  const publicId = options?.isEvaluation
+    ? `OF-EVAL-${Date.now().toString(36)}-${Math.floor(Math.random() * 90 + 10)}`
+    : await nextPublicId(prisma)
   const today = new Date().toISOString().slice(0, 10)
 
   const created = await prisma.intakeRequest.create({
@@ -141,6 +145,7 @@ export async function createDraftRequest(
       templateId: template.id,
       templateVersion: template.version,
       requesterId: user.id,
+      isEvaluation: options?.isEvaluation ?? false,
       projectValues: {
         requestorName: user.name,
         requestDate: today,
@@ -162,14 +167,26 @@ export async function updateProjectValues(
     include: { template: { include: { fields: true } } },
   })
   const fields = toCompletenessFields(request.template.fields)
-  const { values, errors } = normalizeIncomingValues(fields, patch, {
+
+  // Internal underscore markers (resolution state) bypass template validation.
+  const markers: Record<string, unknown> = {}
+  const fieldPatch: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(patch)) {
+    if (key.startsWith('_')) markers[key] = value
+    else fieldPatch[key] = value
+  }
+
+  const { values, errors } = normalizeIncomingValues(fields, fieldPatch, {
     scope: 'PROJECT',
   })
   if (errors.length > 0) {
     throw Object.assign(new Error(errors.join('; ')), { statusCode: 400 })
   }
 
-  const merged = mergeValues(asRecord(request.projectValues), values)
+  const merged = {
+    ...mergeValues(asRecord(request.projectValues), values),
+    ...markers,
+  }
   // Preserve system-managed fields
   merged.requestorName = asRecord(request.projectValues).requestorName
   merged.requestDate = asRecord(request.projectValues).requestDate
@@ -191,6 +208,8 @@ export async function addFlow(
     name: string
     platform: IntegrationPlatform
     requestType: FlowRequestType
+    /** Identity fields stored as UNKNOWN only as temporary placeholders. */
+    unresolvedIdentity?: Array<'platform' | 'requestType'>
   },
 ) {
   const request = await prisma.intakeRequest.findUniqueOrThrow({
@@ -200,6 +219,14 @@ export async function addFlow(
   const flowKey = await nextFlowKey(prisma, requestId, input.platform)
   const sortOrder = request.flows.length
 
+  const values: Record<string, unknown> = { notes: '' }
+  if (input.unresolvedIdentity?.includes('platform')) {
+    values._unresolvedPlatform = true
+  }
+  if (input.unresolvedIdentity?.includes('requestType')) {
+    values._unresolvedRequestType = true
+  }
+
   await prisma.intakeFlow.create({
     data: {
       requestId,
@@ -208,10 +235,7 @@ export async function addFlow(
       platform: input.platform,
       requestType: input.requestType,
       sortOrder,
-      values: {
-        acceptanceCriteria: '',
-        notes: '',
-      },
+      values: values as Prisma.InputJsonValue,
     },
   })
   await prisma.intakeRequest.update({
@@ -264,7 +288,7 @@ export async function updateFlow(
       nextType,
     )
     const discardedKeys = Object.keys(nextValues).filter(
-      (key) => !(key in stripped),
+      (key) => !(key in stripped) && !key.startsWith('_unresolved'),
     )
     if (discardedKeys.length > 0 && !input.confirmDiscardIncompatible) {
       throw Object.assign(
@@ -279,6 +303,9 @@ export async function updateFlow(
       )
     }
     nextValues = stripped
+    // Explicit identity updates clear placeholder markers (PROVIDED or CONFIRMED_TBD).
+    if (input.platform !== undefined) delete nextValues._unresolvedPlatform
+    if (input.requestType !== undefined) delete nextValues._unresolvedRequestType
   }
 
   if (input.values) {

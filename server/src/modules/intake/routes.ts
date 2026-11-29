@@ -8,6 +8,8 @@ import {
   canWriteDraft,
   permissionsFor,
 } from '../auth/permissions.js'
+import { summarizeIntakeReadiness } from '../ai/field-resolution.js'
+import { loadPendingFlowDiscoveries } from '../ai/pending-flows.js'
 import { calculateCompleteness } from './completeness.js'
 import {
   addFlow,
@@ -46,14 +48,15 @@ function requestListWhere(
   },
 ): Prisma.IntakeRequestWhereInput {
   const perms = permissionsFor(user as never)
+  const businessOnly = { isEvaluation: false } as const
   if (perms.canReadOwnDraft && !perms.canReadSubmitted) {
-    return { requesterId: user.id }
+    return { ...businessOnly, requesterId: user.id }
   }
   if (perms.canReadSubmitted && perms.canReadOwnDraft) {
-    return { requesterId: user.id }
+    return { ...businessOnly, requesterId: user.id }
   }
   if (perms.canReadSubmitted) {
-    return { status: { not: 'DRAFT' } }
+    return { ...businessOnly, status: { not: 'DRAFT' } }
   }
   return { id: '__none__' }
 }
@@ -75,6 +78,17 @@ async function loadRequestDetail(prisma: PrismaClient, id: string) {
       requester: { select: { id: true, name: true, email: true, role: true } },
       serviceNowRecord: true,
       jiraRecords: { orderBy: { createdAt: 'asc' } },
+      conversations: {
+        orderBy: { updatedAt: 'desc' },
+        take: 1,
+        include: {
+          messages: {
+            orderBy: { createdAt: 'desc' },
+            take: 40,
+            select: { metadata: true },
+          },
+        },
+      },
     },
   })
 }
@@ -121,7 +135,7 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
       const query = z
         .object({
           q: z.string().optional(),
-          platform: z.enum(['OIC', 'OMFT']).optional(),
+          platform: z.enum(['OIC', 'OMFT', 'UNKNOWN']).optional(),
           status: z.string().optional(),
         })
         .parse(request.query)
@@ -233,9 +247,21 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
         })),
       })
 
+      const pendingFlowDiscoveries = loadPendingFlowDiscoveries(
+        item.conversations?.[0]?.messages ?? [],
+      )
+      const intakeReadiness = summarizeIntakeReadiness({
+        projectValues: asRecord(item.projectValues),
+        flows: item.flows,
+        pendingFlowDiscoveries,
+      })
+      const { conversations: _conversations, ...requestWithoutConversation } =
+        item
+
       return {
-        request: item,
+        request: requestWithoutConversation,
         completeness,
+        intakeReadiness,
         estimationCategories: ESTIMATION_CATEGORIES,
         readOnly: item.status !== 'DRAFT',
         requestId: request.requestId,
@@ -421,8 +447,11 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
       const body = z
         .object({
           name: z.string().min(1).max(200),
-          platform: z.enum(['OIC', 'OMFT']),
-          requestType: z.enum(['NEW', 'ENHANCEMENT']),
+          platform: z.enum(['OIC', 'OMFT', 'UNKNOWN']),
+          requestType: z.enum(['NEW', 'ENHANCEMENT', 'UNKNOWN']),
+          unresolvedIdentity: z
+            .array(z.enum(['platform', 'requestType']))
+            .optional(),
         })
         .parse(request.body)
 
@@ -456,8 +485,8 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
       const body = z
         .object({
           name: z.string().min(1).max(200).optional(),
-          platform: z.enum(['OIC', 'OMFT']).optional(),
-          requestType: z.enum(['NEW', 'ENHANCEMENT']).optional(),
+          platform: z.enum(['OIC', 'OMFT', 'UNKNOWN']).optional(),
+          requestType: z.enum(['NEW', 'ENHANCEMENT', 'UNKNOWN']).optional(),
           values: z.record(z.string(), z.unknown()).optional(),
           confirmDiscardIncompatible: z.boolean().optional(),
         })

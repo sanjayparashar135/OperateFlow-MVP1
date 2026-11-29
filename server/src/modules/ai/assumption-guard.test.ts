@@ -58,4 +58,27 @@ describe('assumption guard', () => {
     expect(result.flowOperations).toHaveLength(1)
     expect(result.flowOperations[0]?.platform).toBe('OIC')
   })
+
+  it('keeps OMFT in pending when request type was not mentioned', () => {
+    const result = sanitizeExtractionAssumptions(
+      'We want to automate this file transfer using Oracle Managed File Transfer.',
+      extraction({
+        flowOperations: [
+          {
+            operation: 'add_flow',
+            flowKey: null,
+            name: 'Payroll file transfer',
+            platform: 'OMFT',
+            requestType: 'NEW',
+            fieldUpdates: [],
+          },
+        ],
+      }),
+    )
+
+    expect(result.flowOperations).toHaveLength(0)
+    expect(result.pendingFlowDiscoveries).toHaveLength(1)
+    expect(result.pendingFlowDiscoveries[0]?.platform).toBe('OMFT')
+    expect(result.pendingFlowDiscoveries[0]?.requestType).toBeNull()
+  })
 })

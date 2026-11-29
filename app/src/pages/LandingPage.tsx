@@ -5,11 +5,13 @@ import { IntegrationNetwork } from '../components/brand/IntegrationNetwork'
 import { PrimaryButton, TextSelect } from '../components/ui/Field'
 import { useAuth } from '../context/AuthContext'
 import { ApiError, type DemoPersona } from '../lib/api'
+import { getHomePath } from '../lib/home-path'
 
 export function LandingPage() {
   const {
     authMode,
     user,
+    permissions,
     loading,
     selectPersona,
     loadDemoPersonas,
@@ -51,12 +53,12 @@ export function LandingPage() {
           setError('Select a persona to continue.')
           return
         }
-        await selectPersona(personaKey)
-        navigate('/dashboard', { replace: true })
+        const nextPermissions = await selectPersona(personaKey)
+        navigate(getHomePath(nextPermissions), { replace: true })
         return
       }
       if (user) {
-        navigate('/dashboard', { replace: true })
+        navigate(getHomePath(permissions), { replace: true })
         return
       }
       navigate('/login', { replace: true })

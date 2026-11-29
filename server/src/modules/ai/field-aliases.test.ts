@@ -72,7 +72,7 @@ describe('field alias normalization', () => {
     expect(result.remapped.length).toBeGreaterThan(0)
   })
 
-  it('moves flow-scoped keys out of projectUpdates into one pending discovery', () => {
+  it('maps legacy business-logic aliases onto expectedBusinessLogic', () => {
     const result = normalizeExtractionFieldAliases(
       extraction({
         projectUpdates: [
@@ -92,22 +92,27 @@ describe('field alias normalization', () => {
       }),
     )
 
-    expect(result.extraction.projectUpdates).toHaveLength(0)
+    expect(
+      result.extraction.projectUpdates.some(
+        (item) =>
+          item.fieldKey === 'expectedBusinessLogic' &&
+          String(item.value).includes('Transform codes'),
+      ),
+    ).toBe(true)
     expect(result.extraction.pendingFlowDiscoveries).toHaveLength(1)
     const facts = result.extraction.pendingFlowDiscoveries[0]!.otherFacts.map(
       (fact) => fact.label,
     )
     expect(facts).toContain('triggerMechanism')
-    expect(facts).toContain('integrationLogic')
   })
 
-  it('returns business-safe apply messaging without raw field keys', () => {
+  it('suppresses contradictory unknown-field apply messaging', () => {
     const message = toBusinessApplyMessage([
       'Unknown field: requestType',
       'Unknown field: platform',
     ])
-    expect(message).toBeTruthy()
-    expect(message?.toLowerCase()).not.toContain('requesttype')
-    expect(message?.toLowerCase()).not.toContain('unknown field')
+    // Internal mapping defects stay in Observability — no requester-facing
+    // "confirm in the summary or full form" contradiction.
+    expect(message).toBeNull()
   })
 })

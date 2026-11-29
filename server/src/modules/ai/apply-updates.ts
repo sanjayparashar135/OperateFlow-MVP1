@@ -8,11 +8,16 @@ import {
   isPendingReadyToMaterialize,
   materializePendingToFieldUpdates,
   mergePendingFlowDiscoveries,
+  resolvePendingIdentity,
 } from './pending-flows.js'
+import {
+  BUSINESS_LOGIC_RESOLUTION_MARKER,
+} from './field-resolution.js'
 import type {
   ExtractionResult,
   PendingFlowDiscovery,
 } from './schemas.js'
+import { UNKNOWN_FIELD_VALUE } from '../intake/template-fields.js'
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -74,7 +79,8 @@ function categorizeValidationError(message: string): string {
  * Applies AI proposed updates through existing validation services.
  * Skips low-confidence overwrites of non-empty values unless explicitCorrection.
  * Skips all writes if the draft contentRevision advanced during the AI turn.
- * Retains partially discovered flows until platform + requestType are confirmed.
+ * Materializes a draft flow once either platform or requestType is known;
+ * the other identity field may remain an unresolved UNKNOWN placeholder.
  */
 export async function applyIntakeTurnUpdates(
   prisma: PrismaClient,
@@ -143,10 +149,32 @@ export async function applyIntakeTurnUpdates(
     projectPatch[update.fieldKey] = update.value
   }
 
+  if (turn.businessLogicResolution) {
+    projectPatch[BUSINESS_LOGIC_RESOLUTION_MARKER] = turn.businessLogicResolution
+  } else if (
+    typeof projectPatch.expectedBusinessLogic === 'string' &&
+    projectPatch.expectedBusinessLogic.trim() === UNKNOWN_FIELD_VALUE
+  ) {
+    projectPatch[BUSINESS_LOGIC_RESOLUTION_MARKER] = 'CONFIRMED_TBD'
+  } else if (
+    typeof projectPatch.expectedBusinessLogic === 'string' &&
+    projectPatch.expectedBusinessLogic.trim() &&
+    projectPatch.expectedBusinessLogic.trim() !== UNKNOWN_FIELD_VALUE &&
+    !existingProject[BUSINESS_LOGIC_RESOLUTION_MARKER]
+  ) {
+    // Preliminary capture without an explicit LLM sufficiency signal stays unresolved.
+    projectPatch[BUSINESS_LOGIC_RESOLUTION_MARKER] = 'UNRESOLVED'
+  }
+
   if (Object.keys(projectPatch).length > 0) {
     try {
       await updateProjectValues(prisma, requestId, projectPatch)
-      result.appliedProjectKeys.push(...Object.keys(projectPatch))
+      result.appliedProjectKeys.push(
+        ...Object.keys(projectPatch).filter((key) => !key.startsWith('_')),
+      )
+      if (BUSINESS_LOGIC_RESOLUTION_MARKER in projectPatch) {
+        result.appliedProjectKeys.push(BUSINESS_LOGIC_RESOLUTION_MARKER)
+      }
     } catch (error) {
       const message =
         error instanceof Error
@@ -175,19 +203,60 @@ export async function applyIntakeTurnUpdates(
           result.skipped.push(
             `Skipped duplicate flow creation for ${operation.name ?? operation.flowKey ?? 'unnamed'}`,
           )
-          await applyFlowFieldUpdates(
-            prisma,
-            requestId,
-            duplicate.id,
-            asRecord(duplicate.values),
-            operation.fieldUpdates,
-            result,
-          )
+          const identityPatch: {
+            name?: string
+            platform?: 'OIC' | 'OMFT' | 'UNKNOWN'
+            requestType?: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN'
+            confirmDiscardIncompatible?: boolean
+          } = {}
+          if (operation.name && operation.name.trim() !== duplicate.name) {
+            identityPatch.name = operation.name.trim()
+          }
+          if (
+            operation.platform &&
+            operation.platform !== duplicate.platform
+          ) {
+            identityPatch.platform = operation.platform
+            identityPatch.confirmDiscardIncompatible = true
+          }
+          if (
+            operation.requestType &&
+            operation.requestType !== duplicate.requestType
+          ) {
+            identityPatch.requestType = operation.requestType
+            identityPatch.confirmDiscardIncompatible = true
+          }
+          if (Object.keys(identityPatch).length > 0) {
+            await updateFlow(prisma, requestId, duplicate.id, identityPatch)
+            const refreshed = await prisma.intakeFlow.findUniqueOrThrow({
+              where: { id: duplicate.id },
+            })
+            const idx = current.flows.findIndex((flow) => flow.id === duplicate.id)
+            if (idx >= 0) current.flows[idx] = refreshed
+            await applyFlowFieldUpdates(
+              prisma,
+              requestId,
+              refreshed.id,
+              asRecord(refreshed.values),
+              operation.fieldUpdates,
+              result,
+            )
+          } else {
+            await applyFlowFieldUpdates(
+              prisma,
+              requestId,
+              duplicate.id,
+              asRecord(duplicate.values),
+              operation.fieldUpdates,
+              result,
+            )
+          }
+          result.appliedFlowKeys.push(duplicate.flowKey)
           continue
         }
 
-        if (!operation.name || !operation.platform || !operation.requestType) {
-          // Incomplete identity → retain as pending discovery instead of failing hard.
+        if (!operation.name || (!operation.platform && !operation.requestType)) {
+          // No usable identity yet → retain as pending discovery.
           const pendingFromOp: PendingFlowDiscovery = {
             provisionalKey:
               operation.flowKey?.trim() ||
@@ -233,8 +302,8 @@ export async function applyIntakeTurnUpdates(
           if (donor) {
             const enriched = materializePendingToFieldUpdates({
               ...donor,
-              platform: operation.platform,
-              requestType: operation.requestType,
+              platform: operation.platform ?? donor.platform,
+              requestType: operation.requestType ?? donor.requestType,
               name: operation.name,
             })
             const existingKeys = new Set(fieldUpdates.map((item) => item.fieldKey))
@@ -254,11 +323,19 @@ export async function applyIntakeTurnUpdates(
             .find((item) => item.fieldKey === 'providerSystems')
             ?.value?.toString()
 
+        const platform = operation.platform ?? 'UNKNOWN'
+        const requestType = operation.requestType ?? 'UNKNOWN'
+        const unresolvedIdentity: Array<'platform' | 'requestType'> = []
+        if (!operation.platform) unresolvedIdentity.push('platform')
+        if (!operation.requestType) unresolvedIdentity.push('requestType')
+
         const before = await prisma.intakeFlow.findMany({ where: { requestId } })
         await addFlow(prisma, requestId, {
           name: String(resolvedName || operation.name),
-          platform: operation.platform,
-          requestType: operation.requestType,
+          platform,
+          requestType,
+          unresolvedIdentity:
+            unresolvedIdentity.length > 0 ? unresolvedIdentity : undefined,
         })
         const after = await prisma.intakeFlow.findMany({ where: { requestId } })
         const created = after.find(
@@ -298,8 +375,8 @@ export async function applyIntakeTurnUpdates(
 
       const identityPatch: {
         name?: string
-        platform?: 'OIC' | 'OMFT'
-        requestType?: 'NEW' | 'ENHANCEMENT'
+        platform?: 'OIC' | 'OMFT' | 'UNKNOWN'
+        requestType?: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN'
         confirmDiscardIncompatible?: boolean
       } = {}
       if (operation.name) identityPatch.name = operation.name
@@ -335,7 +412,7 @@ export async function applyIntakeTurnUpdates(
     }
   }
 
-  // Materialize pending discoveries that now have platform + requestType.
+  // Materialize pending discoveries once either platform or requestType is known.
   const remainingPending: PendingFlowDiscovery[] = []
   for (const pending of result.pendingFlowDiscoveries) {
     if (!isPendingReadyToMaterialize(pending)) {
@@ -343,6 +420,7 @@ export async function applyIntakeTurnUpdates(
       continue
     }
 
+    const identity = resolvePendingIdentity(pending)
     const name =
       pending.name?.trim() ||
       [
@@ -357,19 +435,60 @@ export async function applyIntakeTurnUpdates(
       'Integration flow'
 
     try {
-      const duplicate = current.flows.find(
-        (flow) => flow.name.trim().toLowerCase() === name.trim().toLowerCase(),
-      )
+      // Prefer a single draft flow — update identity rather than creating duplicates.
+      const duplicate =
+        current.flows.find(
+          (flow) => flow.name.trim().toLowerCase() === name.trim().toLowerCase(),
+        ) ?? (current.flows.length === 1 ? current.flows[0] : undefined)
       let flowId = duplicate?.id
       let flowKey = duplicate?.flowKey
       let existingValues = duplicate ? asRecord(duplicate.values) : {}
 
-      if (!duplicate) {
+      if (duplicate) {
+        const identityPatch: {
+          name?: string
+          platform?: 'OIC' | 'OMFT' | 'UNKNOWN'
+          requestType?: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN'
+          confirmDiscardIncompatible?: boolean
+        } = {}
+        if (pending.name?.trim() && pending.name.trim() !== duplicate.name) {
+          identityPatch.name = pending.name.trim()
+        }
+        if (
+          identity.platformProvided &&
+          identity.platform !== duplicate.platform
+        ) {
+          identityPatch.platform = identity.platform
+          identityPatch.confirmDiscardIncompatible = true
+        }
+        if (
+          identity.requestTypeProvided &&
+          identity.requestType !== duplicate.requestType
+        ) {
+          identityPatch.requestType = identity.requestType
+          identityPatch.confirmDiscardIncompatible = true
+        }
+        if (Object.keys(identityPatch).length > 0) {
+          await updateFlow(prisma, requestId, duplicate.id, identityPatch)
+          const refreshed = await prisma.intakeFlow.findUniqueOrThrow({
+            where: { id: duplicate.id },
+          })
+          existingValues = asRecord(refreshed.values)
+          const idx = current.flows.findIndex((flow) => flow.id === duplicate.id)
+          if (idx >= 0) current.flows[idx] = refreshed
+        }
+      } else {
+        const unresolvedIdentity: Array<'platform' | 'requestType'> = []
+        if (!identity.platformProvided) unresolvedIdentity.push('platform')
+        if (!identity.requestTypeProvided) unresolvedIdentity.push('requestType')
+
         const before = await prisma.intakeFlow.findMany({ where: { requestId } })
         await addFlow(prisma, requestId, {
           name,
-          platform: pending.platform,
-          requestType: pending.requestType,
+          platform: identity.platform,
+          requestType: identity.requestType,
+          unresolvedIdentity:
+            unresolvedIdentity.length > 0 ? unresolvedIdentity : undefined,
         })
         const after = await prisma.intakeFlow.findMany({ where: { requestId } })
         const created = after.find(
@@ -386,7 +505,11 @@ export async function applyIntakeTurnUpdates(
         current.flows.push(created)
       }
 
-      const fieldUpdates = materializePendingToFieldUpdates(pending)
+      const fieldUpdates = materializePendingToFieldUpdates({
+        ...pending,
+        platform: identity.platform,
+        requestType: identity.requestType,
+      })
       if (flowId && fieldUpdates.length > 0) {
         await applyFlowFieldUpdates(
           prisma,
@@ -414,96 +537,61 @@ export async function applyIntakeTurnUpdates(
 
   result.pendingFlowDiscoveries = remainingPending
 
-  // Fill business behavior / acceptance criteria for confirmed flows when
-  // source/target are known but those fields were never asked or extracted.
-  const latestFlows = await prisma.intakeFlow.findMany({ where: { requestId } })
-  for (const flow of latestFlows) {
-    if (flow.platform !== 'OIC' || flow.requestType !== 'NEW') continue
-    const values = asRecord(flow.values)
-    const provider = values.providerSystems
-    const consumer = values.consumerSystems
-    if (isEmpty(provider) || isEmpty(consumer)) continue
-
-    const inferred = materializePendingToFieldUpdates({
-      provisionalKey: `infer-${flow.flowKey}`,
-      name: flow.name,
-      sourceSystem: String(provider),
-      targetSystem: String(consumer),
-      businessProblem:
-        typeof values.businessProcessContext === 'string'
-          ? values.businessProcessContext
-          : null,
-      notes: null,
-      platform: 'OIC',
-      requestType: 'NEW',
-      otherFacts: [],
-    })
-    const patchUpdates = inferred.filter((update) => {
-      if (update.fieldKey === 'providerSystems') return false
-      if (update.fieldKey === 'consumerSystems') return false
-      if (update.fieldKey === 'acceptanceCriteriaConfirmation') return false
-      return isEmpty(values[update.fieldKey])
-    })
-
-    // Mark acceptance criteria confirmed when the requester explicitly confirms.
-    const confirmation = turn.flowOperations
-      .flatMap((operation) => operation.fieldUpdates)
-      .find((update) => update.fieldKey === 'acceptanceCriteriaConfirmation')
-    const pendingConfirmation = result.pendingFlowDiscoveries.some((item) =>
-      item.otherFacts.some(
-        (fact) =>
-          fact.label === 'acceptanceCriteriaConfirmation' &&
-          /confirm/i.test(fact.value),
-      ),
-    )
-    if (
-      (confirmation || pendingConfirmation) &&
-      typeof values.acceptanceCriteria === 'string' &&
-      values.acceptanceCriteria.trim() &&
-      !values.acceptanceCriteria.includes('[confirmed]')
-    ) {
-      patchUpdates.push({
-        fieldKey: 'acceptanceCriteria',
-        value: `${values.acceptanceCriteria.trim()}\n[confirmed]`,
-        confidence: 'high',
-        explicitCorrection: true,
+  // Promote articulated pending business context into expectedBusinessLogic once.
+  const latestProject = asRecord(
+    (
+      await prisma.intakeRequest.findUniqueOrThrow({
+        where: { id: requestId },
+        select: { projectValues: true },
       })
+    ).projectValues,
+  )
+  if (isEmpty(latestProject.expectedBusinessLogic)) {
+    const logicSource =
+      turn.pendingFlowDiscoveries.find(
+        (item) => item.sourceSystem || item.targetSystem || item.businessProblem,
+      ) ??
+      result.pendingFlowDiscoveries.find(
+        (item) => item.sourceSystem || item.targetSystem || item.businessProblem,
+      )
+    if (logicSource) {
+      const parts = [
+        logicSource.sourceSystem && logicSource.targetSystem
+          ? `Synchronize information from ${logicSource.sourceSystem} to ${logicSource.targetSystem}.`
+          : null,
+        logicSource.businessProblem,
+      ].filter(Boolean)
+      if (parts.length > 0) {
+        try {
+          await updateProjectValues(prisma, requestId, {
+            expectedBusinessLogic: parts.join(' '),
+            // Synthetic promotion is preliminary until the LLM confirms sufficiency.
+            [BUSINESS_LOGIC_RESOLUTION_MARKER]: 'UNRESOLVED',
+          })
+          result.appliedProjectKeys.push('expectedBusinessLogic')
+        } catch {
+          // Validation failures are already categorized elsewhere.
+        }
+      }
     }
-
-    if (patchUpdates.length === 0) continue
-    await applyFlowFieldUpdates(
-      prisma,
-      requestId,
-      flow.id,
-      values,
-      patchUpdates,
-      result,
-    )
   }
 
-  // Drop confirmation-only pending leftovers so they cannot re-trigger questions.
-  result.pendingFlowDiscoveries = result.pendingFlowDiscoveries
-    .map((item) => ({
-      ...item,
-      otherFacts: item.otherFacts.filter(
-        (fact) => fact.label !== 'acceptanceCriteriaConfirmation',
-      ),
-    }))
-    .filter(
-      (item) =>
-        item.platform ||
-        item.requestType ||
-        item.sourceSystem ||
-        item.targetSystem ||
-        item.businessProblem ||
-        item.name ||
-        item.otherFacts.length > 0,
-    )
+  result.pendingFlowDiscoveries = result.pendingFlowDiscoveries.filter(
+    (item) =>
+      item.platform ||
+      item.requestType ||
+      item.sourceSystem ||
+      item.targetSystem ||
+      item.businessProblem ||
+      item.name ||
+      item.otherFacts.length > 0,
+  )
 
   result.validationFailureCategories = [
     ...new Set(result.validationFailureCategories),
   ]
   result.appliedFlowKeys = [...new Set(result.appliedFlowKeys)]
+  result.appliedProjectKeys = [...new Set(result.appliedProjectKeys)]
 
   return result
 }

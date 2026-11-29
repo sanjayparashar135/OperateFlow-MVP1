@@ -8,12 +8,16 @@ import { IntegrationRecordDrawer } from '../components/integrations/IntegrationR
 import { useIntegrationDrawer } from '../hooks/useIntegrationDrawer'
 import { apiRequest, ApiError } from '../lib/api'
 import {
-  displayValue,
   flowStatusLabel,
   flowStatusTone,
   projectStatusLabel,
   projectStatusTone,
 } from '../lib/status'
+import {
+  formatIntakeValue,
+  formatRequestType,
+  formatTechnology,
+} from '../lib/intake-display'
 import { useAuth } from '../context/AuthContext'
 
 interface TemplateField {
@@ -83,17 +87,6 @@ interface RequestDetail {
   estimationCategories?: Array<{ key: string; label: string }>
 }
 
-function fieldApplies(
-  field: TemplateField,
-  flow?: { platform: string; requestType: string },
-): boolean {
-  if (field.scope === 'PROJECT') return true
-  if (!flow) return false
-  if (field.platform && field.platform !== flow.platform) return false
-  if (field.requestType && field.requestType !== flow.requestType) return false
-  return true
-}
-
 export function RequestDetailPage() {
   const { requestId } = useParams()
   const { permissions } = useAuth()
@@ -151,14 +144,16 @@ export function RequestDetailPage() {
   }
 
   const { request, completeness, readOnly } = data
-  const projectFields = request.template.fields
-    .filter((f) => f.scope === 'PROJECT')
-    .sort((a, b) => a.displayOrder - b.displayOrder)
+  const primaryFlow = request.flows[0]
+  const hasBusinessContext =
+    Boolean(String(request.projectValues.projectName ?? '').trim()) ||
+    Boolean(String(request.projectValues.expectedBusinessLogic ?? '').trim()) ||
+    request.flows.length > 0
   const canSubmit =
     permissions?.canSubmitOwnRequest &&
     request.status === 'DRAFT' &&
-    completeness.percent === 100 &&
-    completeness.missing.length === 0
+    completeness.missing.length === 0 &&
+    (completeness.percent === 100 || hasBusinessContext)
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-6">
@@ -175,10 +170,8 @@ export function RequestDetailPage() {
         <Badge tone={projectStatusTone(request.status)}>
           {projectStatusLabel(request.status)}
         </Badge>
-        <Badge
-          tone={request.completenessPercent === 100 ? 'success' : 'primary'}
-        >
-          {request.completenessPercent}% complete
+        <Badge tone={canSubmit || readOnly ? 'success' : 'primary'}>
+          {readOnly ? 'Submitted' : canSubmit ? 'Ready to submit' : 'In progress'}
         </Badge>
         {request.serviceNowRecord ? (
           <button
@@ -262,33 +255,79 @@ export function RequestDetailPage() {
       ) : null}
 
       <Panel>
-        <PanelHeader title="Project information" />
+        <PanelHeader
+          title="Business requirement"
+          description="All information areas are optional. Unknown values are not validation errors."
+        />
         <dl className="grid gap-4 sm:grid-cols-2">
-          {projectFields.map((field) => (
-            <div key={field.fieldKey}>
-              <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
-                {field.label}
-                {field.requiredMode === 'MANDATORY' ? ' *' : ''}
-              </dt>
-              <dd className="mt-1 text-sm text-of-ink">
-                {displayValue(request.projectValues[field.fieldKey])}
-              </dd>
-            </div>
-          ))}
+          <div>
+            <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+              Request title
+            </dt>
+            <dd className="mt-1 text-sm text-of-ink">
+              {formatIntakeValue(request.projectValues.projectName)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+              Technology
+            </dt>
+            <dd className="mt-1 text-sm text-of-ink">
+              {formatTechnology(primaryFlow?.platform)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+              Request type
+            </dt>
+            <dd className="mt-1 text-sm text-of-ink">
+              {formatRequestType(primaryFlow?.requestType)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+              Project code
+            </dt>
+            <dd className="mt-1 text-sm text-of-ink">
+              {formatIntakeValue(request.projectValues.projectCode)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+              Expected go-live date
+            </dt>
+            <dd className="mt-1 text-sm text-of-ink">
+              {formatIntakeValue(request.projectValues.expectedGoLiveDate)}
+            </dd>
+          </div>
+          <div className="sm:col-span-2">
+            <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+              Expected business logic
+            </dt>
+            <dd className="mt-1 whitespace-pre-wrap text-sm text-of-ink">
+              {formatIntakeValue(request.projectValues.expectedBusinessLogic)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+              Requester
+            </dt>
+            <dd className="mt-1 text-sm text-of-ink">
+              {request.requester?.name ??
+                formatIntakeValue(request.projectValues.requestorName)}
+            </dd>
+          </div>
         </dl>
       </Panel>
 
-      <Panel>
-        <PanelHeader
-          title="Flow inventory"
-          description={`${request.flows.length} integration flow(s)`}
-        />
-        <ul className="space-y-4">
-          {request.flows.map((flow) => {
-            const flowFields = request.template.fields
-              .filter((f) => f.scope === 'FLOW' && fieldApplies(f, flow))
-              .sort((a, b) => a.displayOrder - b.displayOrder)
-            return (
+      {request.flows.length > 0 ? (
+        <Panel>
+          <PanelHeader
+            title="Integration requirements"
+            description={`${request.flows.length} associated requirement(s) for Architect assessment`}
+          />
+          <ul className="space-y-4">
+            {request.flows.map((flow) => (
               <li
                 key={flow.id}
                 className="rounded-xl border border-of-border p-4"
@@ -297,8 +336,10 @@ export function RequestDetailPage() {
                   <p className="font-medium text-of-ink">
                     {flow.flowKey} · {flow.name}
                   </p>
-                  <Badge tone="neutral">{flow.platform}</Badge>
-                  <Badge tone="neutral">{flow.requestType}</Badge>
+                  <Badge tone="neutral">{formatTechnology(flow.platform)}</Badge>
+                  <Badge tone="neutral">
+                    {formatRequestType(flow.requestType)}
+                  </Badge>
                   {flow.assessmentStatus ? (
                     <Badge tone={flowStatusTone(flow.assessmentStatus)}>
                       {flowStatusLabel(flow.assessmentStatus)}
@@ -324,20 +365,6 @@ export function RequestDetailPage() {
                     </span>
                   ) : null}
                 </div>
-
-                <dl className="mt-4 grid gap-3 sm:grid-cols-2">
-                  {flowFields.map((field) => (
-                    <div key={`${flow.id}-${field.fieldKey}`}>
-                      <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
-                        {field.label}
-                      </dt>
-                      <dd className="mt-1 text-sm text-of-ink">
-                        {displayValue(flow.values[field.fieldKey])}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-
                 {flow.assessment?.solutionApproach ? (
                   <div className="mt-4 rounded-lg bg-of-canvas p-3">
                     <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
@@ -349,10 +376,10 @@ export function RequestDetailPage() {
                   </div>
                 ) : null}
               </li>
-            )
-          })}
-        </ul>
-      </Panel>
+            ))}
+          </ul>
+        </Panel>
+      ) : null}
 
       {request.estimationCategoryTotals &&
       data.estimationCategories &&
@@ -388,7 +415,7 @@ export function RequestDetailPage() {
 
       {completeness.missing.length > 0 ? (
         <Panel>
-          <PanelHeader title="Missing mandatory / conditional fields" />
+          <PanelHeader title="Remaining required items" />
           <ul className="list-disc space-y-1 pl-5 text-sm text-of-ink-secondary">
             {completeness.missing.map((item, index) => (
               <li key={`${item.fieldKey}-${index}`}>
@@ -401,8 +428,7 @@ export function RequestDetailPage() {
       ) : (
         <Panel>
           <p className="text-sm text-of-ink-secondary">
-            Form completeness: all mandatory and applicable conditional fields
-            are present.
+            Optional fields may remain unknown. You can submit when ready.
           </p>
         </Panel>
       )}

@@ -15,6 +15,7 @@ import {
   processIntakeMessage,
   processIntakeMessageEvents,
 } from './orchestrator.js'
+import { createFeedbackItem } from '../ai-admin/feedback.js'
 import { OpenAiNotConfiguredError } from './openai-client.js'
 import { PRICING_ASSUMPTIONS_NOTE } from './pricing.js'
 
@@ -216,6 +217,90 @@ export const aiRoutes: FastifyPluginAsync<AiRoutesOptions> = async (
 
         throw error
       }
+    },
+  )
+
+  /** Lightweight business-user feedback on an assistant message — no extra LLM call. */
+  app.post(
+    '/api/v1/requests/:id/messages/:messageId/feedback',
+    { preHandler: [app.authenticate] },
+    async (request, reply) => {
+      const params = z
+        .object({
+          id: z.string().min(1),
+          messageId: z.string().min(1),
+        })
+        .parse(request.params)
+      const body = z
+        .object({
+          helpful: z.boolean(),
+          reason: z
+            .enum([
+              'incorrect_information',
+              'repeated_question',
+              'did_not_capture_supplied_information',
+              'unhelpful_response',
+              'other',
+            ])
+            .optional(),
+          comment: z.string().max(2000).optional(),
+        })
+        .parse(request.body)
+
+      const intake = await options.prisma.intakeRequest.findUnique({
+        where: { id: params.id },
+      })
+      if (!intake || intake.isEvaluation || !canReadRequest(request.user!, intake)) {
+        return reply.status(404).send({
+          error: 'not_found',
+          message: 'Request not found',
+          requestId: request.requestId,
+        })
+      }
+
+      const message = await options.prisma.intakeMessage.findUnique({
+        where: { id: params.messageId },
+        include: { conversation: true },
+      })
+      if (
+        !message ||
+        message.conversation.requestId !== params.id ||
+        message.role !== 'ASSISTANT'
+      ) {
+        return reply.status(404).send({
+          error: 'not_found',
+          message: 'Assistant message not found',
+          requestId: request.requestId,
+        })
+      }
+
+      const metadata =
+        message.metadata &&
+        typeof message.metadata === 'object' &&
+        !Array.isArray(message.metadata)
+          ? (message.metadata as Record<string, unknown>)
+          : {}
+
+      const item = await createFeedbackItem(options.prisma, {
+        title: body.helpful
+          ? 'Business feedback: helpful'
+          : 'Business feedback: not helpful',
+        description: body.comment ?? '',
+        category: body.reason ?? 'other',
+        severity: body.helpful ? 'low' : 'medium',
+        source: 'BUSINESS_USER',
+        agentOrWorkflow: 'intelligent_intake',
+        observedBehavior: message.content.slice(0, 2000),
+        businessRating: body.helpful ? 'helpful' : 'not_helpful',
+        businessComment: body.comment,
+        businessUserId: request.user!.id,
+        messageId: message.id,
+        conversationId: message.conversationId,
+        traceId:
+          typeof metadata.traceId === 'string' ? metadata.traceId : undefined,
+      })
+
+      return { feedback: { id: item.id }, requestId: request.requestId }
     },
   )
 }

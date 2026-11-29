@@ -7,14 +7,10 @@ import type { IntelligentIntakeResult } from './schemas.js'
 
 function baseResult(
   overrides: Partial<IntelligentIntakeResult> = {},
-): Pick<
-  IntelligentIntakeResult,
-  'followUpQuestions' | 'intakeReady' | 'confirmationOperations'
-> {
+): Pick<IntelligentIntakeResult, 'followUpQuestions' | 'intakeReady'> {
   return {
     followUpQuestions: [],
     intakeReady: false,
-    confirmationOperations: [],
     ...overrides,
   }
 }
@@ -25,21 +21,22 @@ describe('response options from IntelligentIntakeAgent', () => {
       baseResult({
         followUpQuestions: [
           {
-            questionId: 'priority',
-            fieldKey: 'priority',
+            questionId: 'technology',
+            fieldKey: 'platform',
             flowKey: null,
-            prompt: 'How urgent is this for the business?',
+            prompt: 'Will this use OIC or OMFT?',
             selectionMode: 'single',
             options: [
-              { id: 'priority-0', label: 'High', value: 'High' },
-              { id: 'priority-1', label: 'Medium', value: 'Medium' },
+              { id: 'tech-0', label: 'OIC', value: 'OIC' },
+              { id: 'tech-1', label: 'OMFT', value: 'OMFT' },
+              { id: 'tech-2', label: 'Not sure', value: 'UNKNOWN' },
             ],
           },
           {
-            questionId: 'functionalContact',
-            fieldKey: 'functionalContact',
+            questionId: 'projectCode',
+            fieldKey: 'projectCode',
             flowKey: null,
-            prompt: 'Who is the main business contact?',
+            prompt: 'Do you have a project code?',
             selectionMode: 'single',
             options: null,
           },
@@ -48,10 +45,11 @@ describe('response options from IntelligentIntakeAgent', () => {
     )
 
     expect(groups).toHaveLength(1)
-    expect(groups[0]?.questionId).toBe('priority')
+    expect(groups[0]?.questionId).toBe('technology')
     expect(groups[0]?.options.map((option) => option.label)).toEqual([
-      'High',
-      'Medium',
+      'OIC',
+      'OMFT',
+      'Not sure',
     ])
   })
 
@@ -59,9 +57,6 @@ describe('response options from IntelligentIntakeAgent', () => {
     const groups = buildResponseOptionGroupsFromIntake(
       baseResult({
         intakeReady: true,
-        confirmationOperations: [
-          { type: 'guide_to_submit', flowKey: null, notes: null },
-        ],
       }),
     )
     expect(groups).toEqual([buildIntakeCompleteOptionGroup()])
@@ -82,6 +77,6 @@ describe('response options from IntelligentIntakeAgent', () => {
         ],
       }),
     )
-    expect(groups).toEqual([])
+    expect(groups).toHaveLength(0)
   })
 })

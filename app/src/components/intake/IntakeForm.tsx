@@ -1,22 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Badge } from '../ui/Badge'
 import { Panel, PanelHeader } from '../ui/Panel'
 import {
   FieldHint,
   FieldLabel,
   PrimaryButton,
-  SecondaryButton,
   TextInput,
   TextSelect,
   TextTextarea,
 } from '../ui/Field'
+import { UNKNOWN_FIELD_VALUE } from '../../lib/intake-display'
 
 export interface TemplateField {
   id: string
   fieldKey: string
   scope: 'PROJECT' | 'FLOW'
-  platform: 'OIC' | 'OMFT' | null
-  requestType: 'NEW' | 'ENHANCEMENT' | null
+  platform: 'OIC' | 'OMFT' | 'UNKNOWN' | null
+  requestType: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN' | null
   groupKey: string
   label: string
   dataType: string
@@ -33,8 +32,8 @@ export interface IntakeFlowView {
   id: string
   flowKey: string
   name: string
-  platform: 'OIC' | 'OMFT'
-  requestType: 'NEW' | 'ENHANCEMENT'
+  platform: 'OIC' | 'OMFT' | 'UNKNOWN'
+  requestType: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN'
   values: Record<string, unknown>
 }
 
@@ -49,15 +48,16 @@ interface IntakeFormProps {
   onSaveProject: (values: Record<string, unknown>) => Promise<void>
   onAddFlow: (input: {
     name: string
-    platform: 'OIC' | 'OMFT'
-    requestType: 'NEW' | 'ENHANCEMENT'
+    platform: 'OIC' | 'OMFT' | 'UNKNOWN'
+    requestType: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN'
+    unresolvedIdentity?: Array<'platform' | 'requestType'>
   }) => Promise<void>
   onUpdateFlow: (
     flowId: string,
     input: {
       name?: string
-      platform?: 'OIC' | 'OMFT'
-      requestType?: 'NEW' | 'ENHANCEMENT'
+      platform?: 'OIC' | 'OMFT' | 'UNKNOWN'
+      requestType?: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN'
       values?: Record<string, unknown>
       confirmDiscardIncompatible?: boolean
     },
@@ -65,25 +65,12 @@ interface IntakeFormProps {
   onDeleteFlow: (flowId: string) => Promise<void>
 }
 
-function isEmpty(value: unknown): boolean {
-  if (value === null || value === undefined) return true
-  if (typeof value === 'string') return value.trim().length === 0
-  if (Array.isArray(value)) return value.length === 0
-  return false
-}
-
-function conditionMet(
-  field: TemplateField,
-  values: Record<string, unknown>,
-): boolean {
-  if (field.requiredMode !== 'CONDITIONAL' || !field.condition?.fieldKey) {
-    return true
-  }
-  if (field.condition.equals !== undefined) {
-    return String(values[field.condition.fieldKey] ?? '') === field.condition.equals
-  }
-  return !isEmpty(values[field.condition.fieldKey])
-}
+const EDITABLE_PROJECT_KEYS = new Set([
+  'projectName',
+  'projectCode',
+  'expectedGoLiveDate',
+  'expectedBusinessLogic',
+])
 
 function FieldControl({
   field,
@@ -96,73 +83,72 @@ function FieldControl({
   onChange: (value: unknown) => void
   disabled?: boolean
 }) {
-  const allowed = Array.isArray(field.allowedValues) ? field.allowedValues : []
+  const display =
+    value === UNKNOWN_FIELD_VALUE ? '' : String(value ?? '')
 
   if (field.dataType === 'TEXT') {
     return (
-      <TextTextarea
-        id={field.fieldKey}
-        value={String(value ?? '')}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      <div className="space-y-2">
+        <TextTextarea
+          id={field.fieldKey}
+          value={display}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        <button
+          type="button"
+          className="text-xs text-of-primary underline"
+          disabled={disabled}
+          onClick={() => onChange(UNKNOWN_FIELD_VALUE)}
+        >
+          Mark as TBD
+        </button>
+      </div>
     )
   }
 
-  if (field.dataType === 'ENUM') {
+  if (field.dataType === 'DATE') {
     return (
-      <TextSelect
-        id={field.fieldKey}
-        value={String(value ?? '')}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        <option value="">Select…</option>
-        {allowed.map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-      </TextSelect>
-    )
-  }
-
-  if (field.dataType === 'MULTI_ENUM') {
-    const selected = Array.isArray(value) ? (value as string[]) : []
-    return (
-      <div className="flex flex-wrap gap-3">
-        {allowed.map((option) => {
-          const checked = selected.includes(option)
-          return (
-            <label key={option} className="inline-flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={checked}
-                disabled={disabled}
-                onChange={(event) => {
-                  if (event.target.checked) {
-                    onChange([...selected, option])
-                  } else {
-                    onChange(selected.filter((item) => item !== option))
-                  }
-                }}
-              />
-              {option}
-            </label>
-          )
-        })}
+      <div className="space-y-2">
+        <TextInput
+          id={field.fieldKey}
+          type="date"
+          value={display}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        <button
+          type="button"
+          className="text-xs text-of-primary underline"
+          disabled={disabled}
+          onClick={() => onChange(UNKNOWN_FIELD_VALUE)}
+        >
+          Mark as TBD
+        </button>
       </div>
     )
   }
 
   return (
-    <TextInput
-      id={field.fieldKey}
-      type={field.dataType === 'DATE' ? 'date' : 'text'}
-      value={String(value ?? '')}
-      disabled={disabled}
-      onChange={(event) => onChange(event.target.value)}
-    />
+    <div className="space-y-2">
+      <TextInput
+        id={field.fieldKey}
+        type="text"
+        value={display}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {field.fieldKey === 'projectCode' ? (
+        <button
+          type="button"
+          className="text-xs text-of-primary underline"
+          disabled={disabled}
+          onClick={() => onChange(UNKNOWN_FIELD_VALUE)}
+        >
+          Mark as TBD
+        </button>
+      ) : null}
+    </div>
   )
 }
 
@@ -170,23 +156,15 @@ export function IntakeForm({
   fields,
   projectValues,
   flows,
-  completenessPercent,
-  missingCount,
   saving,
   highlightedKeys = [],
   onSaveProject,
   onAddFlow,
   onUpdateFlow,
-  onDeleteFlow,
 }: IntakeFormProps) {
   const [draftProject, setDraftProject] = useState(projectValues)
-  const [activeFlowId, setActiveFlowId] = useState<string | null>(
-    flows[0]?.id ?? null,
-  )
-  const [newFlowName, setNewFlowName] = useState('')
-  const [newPlatform, setNewPlatform] = useState<'OIC' | 'OMFT'>('OIC')
-  const [newType, setNewType] = useState<'NEW' | 'ENHANCEMENT'>('NEW')
   const [dirty, setDirty] = useState(false)
+  const primaryFlow = flows[0] ?? null
   const highlight = new Set(highlightedKeys)
 
   useEffect(() => {
@@ -194,41 +172,17 @@ export function IntakeForm({
     setDirty(false)
   }, [projectValues])
 
-  useEffect(() => {
-    if (!flows.some((flow) => flow.id === activeFlowId)) {
-      setActiveFlowId(flows[0]?.id ?? null)
-    }
-  }, [flows, activeFlowId])
-
   const projectFields = useMemo(
     () =>
       fields
-        .filter((field) => field.scope === 'PROJECT')
-        .filter((field) => conditionMet(field, draftProject))
+        .filter(
+          (field) =>
+            field.scope === 'PROJECT' &&
+            EDITABLE_PROJECT_KEYS.has(field.fieldKey),
+        )
         .sort((a, b) => a.displayOrder - b.displayOrder),
-    [fields, draftProject],
+    [fields],
   )
-
-  const activeFlow = flows.find((flow) => flow.id === activeFlowId) ?? null
-
-  const flowDetailFields = useMemo(() => {
-    if (!activeFlow) return []
-    return fields
-      .filter((field) => field.scope === 'FLOW')
-      .filter((field) => {
-        // Include common flow fields (null platform/requestType) and matching specifics.
-        if (field.platform && field.platform !== activeFlow.platform) return false
-        if (field.requestType && field.requestType !== activeFlow.requestType) {
-          return false
-        }
-        if (field.systemManaged) return false
-        return conditionMet(field, {
-          ...draftProject,
-          ...activeFlow.values,
-        })
-      })
-      .sort((a, b) => a.displayOrder - b.displayOrder)
-  }, [fields, activeFlow, draftProject])
 
   function fieldClass(fieldKey: string, dataType: string) {
     const base = dataType === 'TEXT' ? 'md:col-span-2' : ''
@@ -240,31 +194,9 @@ export function IntakeForm({
   return (
     <div className="space-y-6">
       <Panel>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-medium text-of-ink">Form completeness</p>
-            <p className="mt-1 text-sm text-of-ink-muted">
-              {missingCount === 0
-                ? 'All applicable required fields are complete.'
-                : `${missingCount} required item(s) remaining.`}
-            </p>
-          </div>
-          <Badge tone={completenessPercent === 100 ? 'success' : 'primary'}>
-            {completenessPercent}%
-          </Badge>
-        </div>
-        <div className="mt-4 h-2 overflow-hidden rounded-full bg-of-canvas">
-          <div
-            className="h-full rounded-full bg-of-primary transition-all"
-            style={{ width: `${completenessPercent}%` }}
-          />
-        </div>
-      </Panel>
-
-      <Panel>
         <PanelHeader
-          title="Project information"
-          description="Capture enough context for architect assessment without requiring technical design detail."
+          title="Request details"
+          description="Address all five details. Use TBD when information is unavailable."
           action={
             <PrimaryButton
               disabled={saving || !dirty}
@@ -272,7 +204,7 @@ export function IntakeForm({
                 void onSaveProject(draftProject).then(() => setDirty(false))
               }}
             >
-              {saving ? 'Saving…' : 'Save project'}
+              {saving ? 'Saving…' : 'Save details'}
             </PrimaryButton>
           }
         />
@@ -282,19 +214,10 @@ export function IntakeForm({
               key={field.fieldKey}
               className={fieldClass(field.fieldKey, field.dataType)}
             >
-              <FieldLabel
-                htmlFor={field.fieldKey}
-                required={
-                  field.requiredMode === 'MANDATORY' ||
-                  field.requiredMode === 'CONDITIONAL'
-                }
-              >
-                {field.label}
-              </FieldLabel>
+              <FieldLabel htmlFor={field.fieldKey}>{field.label}</FieldLabel>
               <FieldControl
                 field={field}
                 value={draftProject[field.fieldKey]}
-                disabled={field.systemManaged}
                 onChange={(value) => {
                   setDraftProject((current) => ({
                     ...current,
@@ -307,184 +230,81 @@ export function IntakeForm({
             </div>
           ))}
         </div>
-        {dirty ? (
-          <p className="mt-4 text-xs text-amber-700">Unsaved project changes</p>
-        ) : null}
-      </Panel>
 
-      <Panel>
-        <PanelHeader
-          title="Integration flows"
-          description="Add one or more OIC or OMFT flows. Each flow has its own platform and request type."
-        />
-        <div className="mb-4 flex flex-wrap gap-2">
-          {flows.map((flow) => (
-            <button
-              key={flow.id}
-              type="button"
-              onClick={() => setActiveFlowId(flow.id)}
-              className={`rounded-lg px-3 py-2 text-sm font-medium ${
-                activeFlowId === flow.id
-                  ? 'bg-of-primary-soft text-of-primary ring-1 ring-of-primary-border'
-                  : 'bg-of-canvas text-of-ink-secondary'
-              }`}
+        <div className="mt-6 grid gap-4 border-t border-of-border pt-4 md:grid-cols-2">
+          <div>
+            <FieldLabel htmlFor="edit-technology">Technology</FieldLabel>
+            <TextSelect
+              id="edit-technology"
+              value={primaryFlow?.platform ?? ''}
+              onChange={(event) => {
+                const platform = event.target.value as
+                  | 'OIC'
+                  | 'OMFT'
+                  | 'UNKNOWN'
+                if (!platform) return
+                if (primaryFlow) {
+                  void onUpdateFlow(primaryFlow.id, {
+                    platform,
+                    confirmDiscardIncompatible: true,
+                  })
+                } else {
+                  void onAddFlow({
+                    name:
+                      String(draftProject.projectName ?? '').trim() ||
+                      'Integration requirement',
+                    platform,
+                    requestType: 'UNKNOWN',
+                    unresolvedIdentity: ['requestType'],
+                  })
+                }
+              }}
             >
-              {flow.flowKey} · {flow.name}
-            </button>
-          ))}
-        </div>
-
-        <div className="mb-6 grid gap-3 rounded-xl border border-dashed border-of-border p-4 md:grid-cols-4">
-          <TextInput
-            placeholder="Flow name"
-            value={newFlowName}
-            onChange={(event) => setNewFlowName(event.target.value)}
-          />
-          <TextSelect
-            value={newPlatform}
-            onChange={(event) =>
-              setNewPlatform(event.target.value as 'OIC' | 'OMFT')
-            }
-          >
-            <option value="OIC">OIC</option>
-            <option value="OMFT">OMFT</option>
-          </TextSelect>
-          <TextSelect
-            value={newType}
-            onChange={(event) =>
-              setNewType(event.target.value as 'NEW' | 'ENHANCEMENT')
-            }
-          >
-            <option value="NEW">New</option>
-            <option value="ENHANCEMENT">Enhancement</option>
-          </TextSelect>
-          <PrimaryButton
-            disabled={saving || newFlowName.trim().length === 0}
-            onClick={() => {
-              void onAddFlow({
-                name: newFlowName.trim(),
-                platform: newPlatform,
-                requestType: newType,
-              }).then(() => setNewFlowName(''))
-            }}
-          >
-            Add flow
-          </PrimaryButton>
-        </div>
-
-        {activeFlow ? (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="min-w-[12rem] flex-1">
-                <FieldLabel htmlFor="active-flow-name" required>
-                  Flow name
-                </FieldLabel>
-                <TextInput
-                  id="active-flow-name"
-                  value={activeFlow.name}
-                  onChange={(event) => {
-                    void onUpdateFlow(activeFlow.id, {
-                      name: event.target.value,
-                    })
-                  }}
-                />
-              </div>
-              <div>
-                <FieldLabel htmlFor="active-platform" required>
-                  Platform
-                </FieldLabel>
-                <TextSelect
-                  id="active-platform"
-                  value={activeFlow.platform}
-                  onChange={(event) => {
-                    const platform = event.target.value as 'OIC' | 'OMFT'
-                    const confirmed = window.confirm(
-                      'Changing platform may discard incompatible field values. Continue?',
-                    )
-                    if (!confirmed) return
-                    void onUpdateFlow(activeFlow.id, {
-                      platform,
-                      confirmDiscardIncompatible: true,
-                    })
-                  }}
-                >
-                  <option value="OIC">OIC</option>
-                  <option value="OMFT">OMFT</option>
-                </TextSelect>
-              </div>
-              <div>
-                <FieldLabel htmlFor="active-type" required>
-                  Request type
-                </FieldLabel>
-                <TextSelect
-                  id="active-type"
-                  value={activeFlow.requestType}
-                  onChange={(event) => {
-                    const requestType = event.target.value as
-                      | 'NEW'
-                      | 'ENHANCEMENT'
-                    const confirmed = window.confirm(
-                      'Changing request type may discard incompatible field values. Continue?',
-                    )
-                    if (!confirmed) return
-                    void onUpdateFlow(activeFlow.id, {
-                      requestType,
-                      confirmDiscardIncompatible: true,
-                    })
-                  }}
-                >
-                  <option value="NEW">New</option>
-                  <option value="ENHANCEMENT">Enhancement</option>
-                </TextSelect>
-              </div>
-              <SecondaryButton
-                onClick={() => {
-                  if (window.confirm('Remove this flow?')) {
-                    void onDeleteFlow(activeFlow.id)
-                  }
-                }}
-              >
-                Remove
-              </SecondaryButton>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              {flowDetailFields.map((field) => (
-                <div
-                  key={field.fieldKey}
-                  className={fieldClass(field.fieldKey, field.dataType)}
-                >
-                  <FieldLabel
-                    htmlFor={`${activeFlow.id}-${field.fieldKey}`}
-                    required={
-                      field.requiredMode === 'MANDATORY' ||
-                      field.requiredMode === 'CONDITIONAL'
-                    }
-                  >
-                    {field.label}
-                  </FieldLabel>
-                  <FieldControl
-                    field={field}
-                    value={activeFlow.values[field.fieldKey]}
-                    disabled={field.systemManaged}
-                    onChange={(value) => {
-                      void onUpdateFlow(activeFlow.id, {
-                        values: { [field.fieldKey]: value },
-                      })
-                    }}
-                  />
-                  {field.aiGuidance ? (
-                    <FieldHint>{field.aiGuidance}</FieldHint>
-                  ) : null}
-                </div>
-              ))}
-            </div>
+              <option value="">TBD</option>
+              <option value="OIC">Oracle Integration Cloud (OIC)</option>
+              <option value="OMFT">Oracle Managed File Transfer (OMFT)</option>
+              <option value="UNKNOWN">Not sure</option>
+            </TextSelect>
           </div>
-        ) : (
-          <p className="text-sm text-of-ink-muted">
-            Add at least one integration flow to continue.
-          </p>
-        )}
+          <div>
+            <FieldLabel htmlFor="edit-request-type">Request type</FieldLabel>
+            <TextSelect
+              id="edit-request-type"
+              value={primaryFlow?.requestType ?? ''}
+              onChange={(event) => {
+                const requestType = event.target.value as
+                  | 'NEW'
+                  | 'ENHANCEMENT'
+                  | 'UNKNOWN'
+                if (!requestType) return
+                if (primaryFlow) {
+                  void onUpdateFlow(primaryFlow.id, {
+                    requestType,
+                    confirmDiscardIncompatible: true,
+                  })
+                } else {
+                  void onAddFlow({
+                    name:
+                      String(draftProject.projectName ?? '').trim() ||
+                      'Integration requirement',
+                    platform: 'UNKNOWN',
+                    requestType,
+                    unresolvedIdentity: ['platform'],
+                  })
+                }
+              }}
+            >
+              <option value="">TBD</option>
+              <option value="NEW">New development</option>
+              <option value="ENHANCEMENT">Enhancement</option>
+              <option value="UNKNOWN">Not sure</option>
+            </TextSelect>
+          </div>
+        </div>
+
+        {dirty ? (
+          <p className="mt-4 text-xs text-amber-700">Unsaved changes</p>
+        ) : null}
       </Panel>
     </div>
   )

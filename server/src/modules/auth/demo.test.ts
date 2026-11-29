@@ -183,9 +183,10 @@ describe('demo mode auth', () => {
       permissions: ReturnType<typeof permissionsFor>
     }
     expect(leadBody.user.role).toBe('DEVELOPMENT_LEAD')
-    expect(leadBody.permissions.canManageUsers).toBe(true)
-    expect(leadBody.permissions.canConfigureTemplates).toBe(true)
-    expect(leadBody.permissions.canAccessObservability).toBe(true)
+    expect(leadBody.permissions.canManageUsers).toBe(false)
+    expect(leadBody.permissions.canConfigureTemplates).toBe(false)
+    expect(leadBody.permissions.canAccessObservability).toBe(false)
+    expect(leadBody.permissions.canAccessAdminWorkspace).toBe(false)
 
     const denied = await demoApp.inject({
       method: 'GET',

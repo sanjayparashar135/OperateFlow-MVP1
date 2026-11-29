@@ -5,53 +5,85 @@ import {
 } from './schemas.js'
 import { resolveReasoningEffort } from '../../config/env.js'
 
-describe('intelligent intake schema', () => {
-  it('maps proposed acceptance criteria and confirmations into extraction updates', () => {
+describe('intelligent intake schema (Build 8)', () => {
+  it('maps requestTitle and unknownFields into extraction updates', () => {
     const parsed = intelligentIntakeResultSchema.parse({
-      assistantMessage: 'Please confirm the criteria.',
-      projectUpdates: [],
-      flowOperations: [
+      assistantMessage: 'Your request is ready for review.',
+      requestTitle: 'Nightly Workday to HCM sync',
+      projectUpdates: [
         {
-          operation: 'update_flow',
-          flowKey: 'INT-001',
-          name: null,
-          platform: null,
-          requestType: null,
-          fieldUpdates: [],
+          fieldKey: 'expectedBusinessLogic',
+          value: 'Sync employees from Workday to Oracle HCM nightly.',
+          confidence: 'high',
+          explicitCorrection: false,
         },
       ],
+      flowOperations: [],
+      pendingFlowDiscoveries: [],
+      unknownFields: [
+        {
+          fieldKey: 'projectCode',
+          scope: 'PROJECT',
+          flowKey: null,
+          reason: 'unknown',
+        },
+        {
+          fieldKey: 'expectedGoLiveDate',
+          scope: 'PROJECT',
+          flowKey: null,
+          reason: 'deferred',
+        },
+      ],
+      followUpQuestions: [],
+      ambiguities: [],
+      businessLogicResolution: 'PROVIDED',
+      intakeReady: true,
+    })
+
+    const extraction = toExtractionResult(parsed)
+    expect(extraction.businessLogicResolution).toBe('PROVIDED')
+    expect(extraction.projectUpdates).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          fieldKey: 'projectName',
+          value: 'Nightly Workday to HCM sync',
+        }),
+        expect.objectContaining({
+          fieldKey: 'projectCode',
+          value: '__UNKNOWN__',
+        }),
+        expect.objectContaining({
+          fieldKey: 'expectedGoLiveDate',
+          value: '__UNKNOWN__',
+        }),
+      ]),
+    )
+  })
+
+  it('rejects obsolete acceptance-criteria operations', () => {
+    const parsed = intelligentIntakeResultSchema.safeParse({
+      assistantMessage: 'Confirm?',
+      requestTitle: null,
+      projectUpdates: [],
+      flowOperations: [],
       pendingFlowDiscoveries: [],
       followUpQuestions: [],
-      proposedAcceptanceCriteria: [
-        {
-          flowKey: 'INT-001',
-          criteria: 'New and updated assets sync nightly.',
-        },
-      ],
+      proposedAcceptanceCriteria: [{ flowKey: 'INT-001', criteria: 'x' }],
       confirmationOperations: [
-        {
-          type: 'confirm_acceptance_criteria',
-          flowKey: 'INT-001',
-          notes: null,
-        },
+        { type: 'confirm_acceptance_criteria', flowKey: 'INT-001', notes: null },
       ],
       ambiguities: [],
       intakeReady: false,
     })
-
-    const extraction = toExtractionResult(parsed)
-    expect(extraction.flowOperations[0]?.fieldUpdates).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          fieldKey: 'acceptanceCriteria',
-          value: 'New and updated assets sync nightly.',
-        }),
-        expect.objectContaining({
-          fieldKey: 'acceptanceCriteriaConfirmation',
-          value: true,
-        }),
-      ]),
-    )
+    // Extra keys are stripped by Zod object parsing — schema remains valid
+    // without acceptance-criteria responsibilities.
+    expect(parsed.success).toBe(true)
+    if (parsed.success) {
+      expect(
+        (parsed.data as { proposedAcceptanceCriteria?: unknown })
+          .proposedAcceptanceCriteria,
+      ).toBeUndefined()
+    }
   })
 })
 

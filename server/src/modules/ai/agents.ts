@@ -1,19 +1,16 @@
 import OpenAI from 'openai'
 import { zodTextFormat } from 'openai/helpers/zod'
 import type { Env } from '../../config/env.js'
-import { resolveReasoningEffort } from '../../config/env.js'
+import type { ReasoningEffort } from '../../config/env.js'
 import type { PrismaClient } from '../../db/prisma.js'
+import { AGENT_IDS } from '../ai-admin/agent-ids.js'
+import { maybeCaptureDebugPayload } from '../ai-admin/debug-capture.js'
+import { resolveAgentRuntime } from '../ai-admin/runtime-resolution.js'
 import {
   extractTokenUsage,
   sanitizeProviderError,
 } from './openai-client.js'
 import { JsonStringFieldStreamer } from './json-string-streamer.js'
-import {
-  INTENT_CLASSIFIER_INSTRUCTIONS,
-  INTELLIGENT_INTAKE_INSTRUCTIONS,
-  PROMPT_VERSION,
-  STABLE_SYSTEM_PREFIX,
-} from './prompts/versions.js'
 import {
   intelligentIntakeResultSchema,
   intentSchema,
@@ -21,6 +18,16 @@ import {
   type IntelligentIntakeResult,
 } from './schemas.js'
 import { finishSpan, startSpan } from './tracing.js'
+
+export interface AgentRuntimeOverrides {
+  promptVersion?: string | null
+  modelConfigVersion?: string | null
+  promptContent?: string | null
+  model?: string | null
+  reasoningEffort?: ReasoningEffort | null
+  maxOutputTokens?: number | null
+  forceDebugCapture?: boolean
+}
 
 async function runStructured<T>(input: {
   prisma: PrismaClient
@@ -30,12 +37,16 @@ async function runStructured<T>(input: {
   parentSpanId?: string
   name: string
   model: string
-  reasoningEffort: ReturnType<typeof resolveReasoningEffort>
+  reasoningEffort: ReasoningEffort
+  maxOutputTokens: number
+  promptVersion: string
+  modelConfigVersion: string
   schema: Parameters<typeof zodTextFormat>[0]
   schemaName: string
   instructions: string
   userPayload: unknown
   metadata?: Record<string, unknown>
+  forceDebugCapture?: boolean
 }): Promise<{ parsed: T; usage: ReturnType<typeof extractTokenUsage> }> {
   const span = await startSpan(input.prisma, {
     traceId: input.traceId,
@@ -43,8 +54,20 @@ async function runStructured<T>(input: {
     name: input.name,
     operationType: 'llm',
     model: input.model,
-    promptVersion: PROMPT_VERSION,
+    promptVersion: input.promptVersion,
+    modelConfigVersion: input.modelConfigVersion,
   })
+
+  const requestPayload = {
+    model: input.model,
+    reasoningEffort: input.reasoningEffort,
+    maxOutputTokens: input.maxOutputTokens,
+    promptVersion: input.promptVersion,
+    modelConfigVersion: input.modelConfigVersion,
+    instructions: input.instructions,
+    userPayload: input.userPayload,
+    structuredOutputSchema: input.schemaName,
+  }
 
   try {
     const response = await input.client.responses.parse({
@@ -65,7 +88,7 @@ async function runStructured<T>(input: {
         format: zodTextFormat(input.schema, input.schemaName),
       },
       reasoning: { effort: input.reasoningEffort },
-      max_output_tokens: input.env.OPENAI_MAX_OUTPUT_TOKENS,
+      max_output_tokens: input.maxOutputTokens,
     })
 
     const usage = extractTokenUsage(response)
@@ -82,10 +105,30 @@ async function runStructured<T>(input: {
       metadata: {
         cachedTokensReported: usage.cachedInputTokens,
         reasoningTokensReported: usage.reasoningTokens,
-        promptVersion: PROMPT_VERSION,
+        promptVersion: input.promptVersion,
+        modelConfigVersion: input.modelConfigVersion,
         reasoningEffort: input.reasoningEffort,
         providerSuccess: true,
+        providerResponseId:
+          'id' in response && typeof response.id === 'string'
+            ? response.id
+            : undefined,
         ...(input.metadata ?? {}),
+      },
+    })
+
+    await maybeCaptureDebugPayload(input.prisma, {
+      spanId: span.id,
+      traceId: input.traceId,
+      force: input.forceDebugCapture,
+      requestPayload,
+      responsePayload: {
+        providerResponseId:
+          'id' in response && typeof response.id === 'string'
+            ? response.id
+            : null,
+        parsed,
+        usage,
       },
     })
 
@@ -100,7 +143,19 @@ async function runStructured<T>(input: {
       metadata: {
         providerSuccess: false,
         reasoningEffort: input.reasoningEffort,
+        promptVersion: input.promptVersion,
+        modelConfigVersion: input.modelConfigVersion,
         ...(input.metadata ?? {}),
+      },
+    })
+    await maybeCaptureDebugPayload(input.prisma, {
+      spanId: span.id,
+      traceId: input.traceId,
+      force: input.forceDebugCapture,
+      requestPayload,
+      responsePayload: {
+        error: sanitized.message,
+        category: sanitized.category,
       },
     })
     throw error
@@ -116,28 +171,44 @@ export async function classifyIntent(input: {
   userMessage: string
   draftSummary: unknown
   recentConversation?: unknown
-}): Promise<IntentClassification> {
-  const model = input.env.OPENAI_CLASSIFIER_MODEL
-  const reasoningEffort = resolveReasoningEffort(
-    model,
-    input.env.OPENAI_CLASSIFIER_REASONING_EFFORT,
+  runtimeOverrides?: AgentRuntimeOverrides
+}): Promise<IntentClassification & { _runtime?: { promptVersion: string; modelConfigVersion: string; model: string } }> {
+  const runtime = await resolveAgentRuntime(
+    input.prisma,
+    input.env,
+    AGENT_IDS.INTENT_CLASSIFICATION,
+    input.runtimeOverrides,
   )
   const { parsed } = await runStructured<IntentClassification>({
-    ...input,
+    prisma: input.prisma,
+    env: input.env,
+    client: input.client,
+    traceId: input.traceId,
+    parentSpanId: input.parentSpanId,
     name: 'IntentClassificationAgent',
-    model,
-    reasoningEffort,
+    model: runtime.model,
+    reasoningEffort: runtime.reasoningEffort,
+    maxOutputTokens: runtime.maxOutputTokens,
+    promptVersion: runtime.promptVersion,
+    modelConfigVersion: runtime.modelConfigVersion,
     schema: intentSchema,
     schemaName: 'intent_classification',
-    instructions: `${STABLE_SYSTEM_PREFIX}\n\n${INTENT_CLASSIFIER_INSTRUCTIONS}`,
+    instructions: runtime.promptContent,
     userPayload: {
       userMessage: input.userMessage,
       draftSummary: input.draftSummary,
       recentConversation: input.recentConversation ?? [],
     },
     metadata: { agentRole: 'intent_classification' },
+    forceDebugCapture: input.runtimeOverrides?.forceDebugCapture,
   })
-  return parsed
+  return Object.assign(parsed, {
+    _runtime: {
+      promptVersion: runtime.promptVersion,
+      modelConfigVersion: runtime.modelConfigVersion,
+      model: runtime.model,
+    },
+  })
 }
 
 /**
@@ -155,24 +226,30 @@ export async function streamIntelligentIntakeAgent(input: {
   intent: IntentClassification
   turnContext: unknown
   onDelta: (delta: string) => void | Promise<void>
+  runtimeOverrides?: AgentRuntimeOverrides
 }): Promise<{
   result: IntelligentIntakeResult
   assistantMessage: string
   usage: ReturnType<typeof extractTokenUsage>
   timeToFirstTokenMs: number | null
+  promptVersion: string
+  modelConfigVersion: string
+  model: string
 }> {
-  const model = input.env.OPENAI_PRIMARY_MODEL
-  const reasoningEffort = resolveReasoningEffort(
-    model,
-    input.env.OPENAI_REASONING_EFFORT,
+  const runtime = await resolveAgentRuntime(
+    input.prisma,
+    input.env,
+    AGENT_IDS.INTELLIGENT_INTAKE,
+    input.runtimeOverrides,
   )
   const span = await startSpan(input.prisma, {
     traceId: input.traceId,
     parentSpanId: input.parentSpanId,
     name: 'IntelligentIntakeAgent',
     operationType: 'llm',
-    model,
-    promptVersion: PROMPT_VERSION,
+    model: runtime.model,
+    promptVersion: runtime.promptVersion,
+    modelConfigVersion: runtime.modelConfigVersion,
   })
 
   const startedAt = Date.now()
@@ -192,10 +269,21 @@ export async function streamIntelligentIntakeAgent(input: {
     turnContext: input.turnContext,
   }
 
+  const requestPayload = {
+    model: runtime.model,
+    reasoningEffort: runtime.reasoningEffort,
+    maxOutputTokens: runtime.maxOutputTokens,
+    promptVersion: runtime.promptVersion,
+    modelConfigVersion: runtime.modelConfigVersion,
+    instructions: runtime.promptContent,
+    userPayload,
+    structuredOutputSchema: 'intelligent_intake_turn',
+  }
+
   try {
     const stream = await input.client.responses.create({
-      model,
-      instructions: `${STABLE_SYSTEM_PREFIX}\n\n${INTELLIGENT_INTAKE_INSTRUCTIONS}`,
+      model: runtime.model,
+      instructions: runtime.promptContent,
       input: [
         {
           role: 'user',
@@ -213,11 +301,12 @@ export async function streamIntelligentIntakeAgent(input: {
           'intelligent_intake_turn',
         ),
       },
-      reasoning: { effort: reasoningEffort },
+      reasoning: { effort: runtime.reasoningEffort },
       stream: true,
-      max_output_tokens: input.env.OPENAI_MAX_OUTPUT_TOKENS,
+      max_output_tokens: runtime.maxOutputTokens,
     })
 
+    let providerResponseId: string | null = null
     for await (const event of stream) {
       if (event.type === 'response.output_text.delta') {
         const delta =
@@ -231,10 +320,14 @@ export async function streamIntelligentIntakeAgent(input: {
         }
       } else if (event.type === 'response.completed') {
         const completed = event as {
-          response?: Parameters<typeof extractTokenUsage>[0]
+          response?: Parameters<typeof extractTokenUsage>[0] & { id?: string }
         }
         if (completed.response) {
           usage = extractTokenUsage(completed.response)
+          providerResponseId =
+            typeof completed.response.id === 'string'
+              ? completed.response.id
+              : null
         }
       }
     }
@@ -266,14 +359,15 @@ export async function streamIntelligentIntakeAgent(input: {
 
     await finishSpan(input.prisma, span.id, {
       status: 'SUCCEEDED',
-      model,
+      model: runtime.model,
       ...usage,
       usdToCad: input.env.OPENAI_USD_TO_CAD,
       metadata: {
         cachedTokensReported: usage.cachedInputTokens,
         reasoningTokensReported: usage.reasoningTokens,
-        promptVersion: PROMPT_VERSION,
-        reasoningEffort,
+        promptVersion: runtime.promptVersion,
+        modelConfigVersion: runtime.modelConfigVersion,
+        reasoningEffort: runtime.reasoningEffort,
         providerSuccess: true,
         agentRole: 'intelligent_intake',
         streamed: true,
@@ -281,6 +375,22 @@ export async function streamIntelligentIntakeAgent(input: {
         totalStreamDurationMs: Date.now() - startedAt,
         followUpQuestionCount: result.followUpQuestions.length,
         intakeReady: result.intakeReady,
+        providerResponseId,
+      },
+    })
+
+    await maybeCaptureDebugPayload(input.prisma, {
+      spanId: span.id,
+      traceId: input.traceId,
+      force: input.runtimeOverrides?.forceDebugCapture,
+      requestPayload,
+      responsePayload: {
+        providerResponseId,
+        assembledStreamJson: rawJson,
+        parsed: result,
+        conversationalResponse: result.assistantMessage,
+        usage,
+        timeToFirstTokenMs,
       },
     })
 
@@ -289,19 +399,35 @@ export async function streamIntelligentIntakeAgent(input: {
       assistantMessage: result.assistantMessage,
       usage,
       timeToFirstTokenMs,
+      promptVersion: runtime.promptVersion,
+      modelConfigVersion: runtime.modelConfigVersion,
+      model: runtime.model,
     }
   } catch (error) {
     const sanitized = sanitizeProviderError(error)
     await finishSpan(input.prisma, span.id, {
       status: 'FAILED',
-      model,
+      model: runtime.model,
       usdToCad: input.env.OPENAI_USD_TO_CAD,
       errorSanitized: sanitized.message,
       metadata: {
         providerSuccess: false,
         agentRole: 'intelligent_intake',
         streamed: true,
-        reasoningEffort,
+        reasoningEffort: runtime.reasoningEffort,
+        promptVersion: runtime.promptVersion,
+        modelConfigVersion: runtime.modelConfigVersion,
+      },
+    })
+    await maybeCaptureDebugPayload(input.prisma, {
+      spanId: span.id,
+      traceId: input.traceId,
+      force: input.runtimeOverrides?.forceDebugCapture,
+      requestPayload,
+      responsePayload: {
+        error: sanitized.message,
+        category: sanitized.category,
+        partialRawJson: rawJson.slice(0, 4000),
       },
     })
     throw error

@@ -57,7 +57,7 @@ function sampleHistorical(
   const breakdown = overrides.estimationBreakdown ?? sampleBreakdown()
   return {
     id: overrides.id ?? 'hist-1',
-    issueKey: overrides.issueKey ?? 'OF-1001',
+    issueKey: overrides.issueKey ?? 'JIRA-1001',
     summary: overrides.summary ?? 'Maximo work order sync',
     platform: overrides.platform ?? 'OIC',
     requestType: overrides.requestType ?? 'NEW',
@@ -136,15 +136,15 @@ describe('estimation unit helpers', () => {
 
   it('validateEstimationAgentOutput rejects invented Jira keys', () => {
     const historical = [
-      sampleHistorical({ issueKey: 'OF-2001' }),
-      sampleHistorical({ issueKey: 'OF-2002', id: 'hist-2' }),
+      sampleHistorical({ issueKey: 'JIRA-2001' }),
+      sampleHistorical({ issueKey: 'JIRA-2002', id: 'hist-2' }),
     ]
 
     const rejected = validateEstimationAgentOutput(
       {
         suggestedHours: sampleBreakdown(),
         rationale: 'Based on comparable integrations',
-        supportingJiraKeys: ['OF-2001', 'OF-9999'],
+        supportingJiraKeys: ['JIRA-2001', 'JIRA-9999'],
         assumptions: ['Stable APIs'],
         limitations: ['No OMFT comparables'],
         uncertaintyOrRanges: '±20%',
@@ -163,8 +163,8 @@ describe('estimation unit helpers', () => {
     const accepted = validateEstimationAgentOutput(
       {
         suggestedHours: sampleBreakdown(),
-        rationale: 'Based on OF-2001',
-        supportingJiraKeys: ['OF-2001', 'OF-2001'],
+        rationale: 'Based on JIRA-2001',
+        supportingJiraKeys: ['JIRA-2001', 'JIRA-2001'],
         assumptions: [],
         limitations: [],
         uncertaintyOrRanges: 'Low',
@@ -173,7 +173,7 @@ describe('estimation unit helpers', () => {
     )
     expect(accepted.ok).toBe(true)
     if (accepted.ok) {
-      expect(accepted.result.supportingJiraKeys).toEqual(['OF-2001'])
+      expect(accepted.result.supportingJiraKeys).toEqual(['JIRA-2001'])
       expect(accepted.total).toBe(16)
     }
   })
@@ -187,7 +187,7 @@ describe('estimation unit helpers', () => {
     const records = [
       sampleHistorical({
         id: 'a',
-        issueKey: 'OF-1',
+        issueKey: 'JIRA-1',
         estimationBreakdown: sampleBreakdown({
           discovery: 2,
           development: 4,
@@ -199,7 +199,7 @@ describe('estimation unit helpers', () => {
       }),
       sampleHistorical({
         id: 'b',
-        issueKey: 'OF-2',
+        issueKey: 'JIRA-2',
         estimationBreakdown: sampleBreakdown({
           discovery: 4,
           development: 8,
@@ -211,7 +211,7 @@ describe('estimation unit helpers', () => {
       }),
       sampleHistorical({
         id: 'c',
-        issueKey: 'OF-3',
+        issueKey: 'JIRA-3',
         estimationBreakdown: sampleBreakdown({
           discovery: 6,
           development: 12,

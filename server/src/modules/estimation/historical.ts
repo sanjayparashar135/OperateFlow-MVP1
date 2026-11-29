@@ -155,6 +155,7 @@ export async function retrieveComparableHistoricalJira(
       requestType: input.requestType,
       estimatedEffortHours: { not: null },
       assessment: { is: { status: 'FINALIZED' } },
+      request: { isEvaluation: false },
       ...(input.excludeIssueId
         ? { id: { not: input.excludeIssueId } }
         : {}),

@@ -27,11 +27,21 @@ const FLOW_SCOPED_FIELD_KEYS = new Set([
 
 function normalizeRequestType(
   value: unknown,
-): 'NEW' | 'ENHANCEMENT' | null {
+): 'NEW' | 'ENHANCEMENT' | 'UNKNOWN' | null {
   if (typeof value !== 'string') return null
   const trimmed = value.trim().toLowerCase()
   if (
+    trimmed === 'unknown' ||
+    trimmed === 'not sure' ||
+    trimmed === '__unknown__' ||
+    trimmed === 'n/a' ||
+    trimmed === 'tbd'
+  ) {
+    return 'UNKNOWN'
+  }
+  if (
     trimmed === 'new' ||
+    trimmed === 'new development' ||
     trimmed === 'new integration' ||
     trimmed === 'new_integration'
   ) {
@@ -44,16 +54,24 @@ function normalizeRequestType(
   ) {
     return 'ENHANCEMENT'
   }
-  if (trimmed === 'new' || trimmed === 'enhancement') {
-    return trimmed.toUpperCase() as 'NEW' | 'ENHANCEMENT'
+  if (value === 'NEW' || value === 'ENHANCEMENT' || value === 'UNKNOWN') {
+    return value
   }
-  if (value === 'NEW' || value === 'ENHANCEMENT') return value
   return null
 }
 
-function normalizePlatform(value: unknown): 'OIC' | 'OMFT' | null {
+function normalizePlatform(value: unknown): 'OIC' | 'OMFT' | 'UNKNOWN' | null {
   if (typeof value !== 'string') return null
   const trimmed = value.trim().toUpperCase()
+  if (
+    trimmed === 'UNKNOWN' ||
+    trimmed === 'NOT SURE' ||
+    trimmed === '__UNKNOWN__' ||
+    trimmed === 'N/A' ||
+    trimmed === 'TBD'
+  ) {
+    return 'UNKNOWN'
+  }
   if (trimmed === 'OIC' || /ORACLE INTEGRATION CLOUD/i.test(value)) return 'OIC'
   if (
     trimmed === 'OMFT' ||
@@ -82,29 +100,25 @@ export function normalizeExtractionFieldAliases(
   const projectUpdates = []
   let pendingExtras: PendingFlowDiscovery[] = [...extraction.pendingFlowDiscoveries]
   const structuralFromProject: {
-    requestType?: 'NEW' | 'ENHANCEMENT'
-    platform?: 'OIC' | 'OMFT'
+    requestType?: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN'
+    platform?: 'OIC' | 'OMFT' | 'UNKNOWN'
     name?: string
   } = {}
 
   for (const update of extraction.projectUpdates) {
+    if (update.fieldKey === 'valueStatement' || update.fieldKey === 'integrationLogic') {
+      projectUpdates.push({
+        ...update,
+        fieldKey: 'expectedBusinessLogic',
+      })
+      remapped.push(`project.${update.fieldKey}->expectedBusinessLogic`)
+      continue
+    }
     if (update.fieldKey === 'requestType' || update.fieldKey === 'flowRequestType') {
       const normalized = normalizeRequestType(update.value)
       if (normalized) {
         structuralFromProject.requestType = normalized
         remapped.push(`project.${update.fieldKey}->flow.requestType`)
-      } else if (update.fieldKey === 'requestType') {
-        // Optional project-level enum uses different labels.
-        projectUpdates.push({
-          ...update,
-          fieldKey: 'projectRequestType',
-          value:
-            typeof update.value === 'string' &&
-            /enhanc/i.test(update.value)
-              ? 'Enhancement'
-              : 'New Integration',
-        })
-        remapped.push('project.requestType->projectRequestType')
       } else {
         invalid.push(update.fieldKey)
       }
@@ -294,9 +308,9 @@ export function normalizeExtractionFieldAliases(
 
 export function toBusinessApplyMessage(errors: string[]): string | null {
   if (errors.length === 0) return null
+  // Do not push internal mapping/validation defects onto the requester.
+  // Diagnostics remain in Observability / AI Debugger.
   const onlyUnknown = errors.every((item) => /unknown field/i.test(item))
-  if (onlyUnknown) {
-    return 'I captured your information, but a few details still need to be confirmed in the summary or full form.'
-  }
-  return 'Some details could not be saved automatically. You can review and edit them in the requirement summary.'
+  if (onlyUnknown) return null
+  return null
 }

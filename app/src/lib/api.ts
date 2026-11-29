@@ -91,6 +91,8 @@ export interface Permissions {
   canManageUsers: boolean
   canConfigureTemplates: boolean
   canAccessObservability: boolean
+  canManageAiAdministration: boolean
+  canAccessAdminWorkspace: boolean
 }
 
 export interface DemoPersona {

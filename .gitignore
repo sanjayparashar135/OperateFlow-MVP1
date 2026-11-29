@@ -44,3 +44,6 @@ server/src/generated/
 tmp/
 temp/
 *.local
+
+# Local demo database backups (Build 8 cleanup)
+backups/

@@ -201,59 +201,21 @@ export function materializePendingToFieldUpdates(
     // Drop unknown labels so they cannot poison flow value patches.
   }
 
-  if (pending.platform === 'OIC' && pending.requestType === 'NEW') {
-    push('providerSystems', sourceSystem)
-    push('consumerSystems', targetSystem)
-    push('businessProcessContext', businessProblem)
-    push('notes', notes)
-    if (!updates.some((item) => item.fieldKey === 'integrationLogic')) {
-      push(
-        'integrationLogic',
-        proposeIntegrationLogic({
-          sourceSystem,
-          targetSystem,
-          businessProblem,
-          syncScope,
-        }),
-      )
-    }
-    if (!updates.some((item) => item.fieldKey === 'acceptanceCriteria')) {
-      const proposed = proposeAcceptanceCriteria({
-        sourceSystem,
-        targetSystem,
-        businessProblem,
-        syncScope,
-      })
-      push('acceptanceCriteria', proposed)
-    }
-  } else if (pending.platform === 'OMFT' && pending.requestType === 'NEW') {
-    push('sourceConnectionDetails', sourceSystem)
-    push('targetConnectionDetails', targetSystem)
-    push('notes', combineNotes(businessProblem, notes))
-    if (!updates.some((item) => item.fieldKey === 'acceptanceCriteria')) {
-      push(
-        'acceptanceCriteria',
-        proposeAcceptanceCriteria({
-          sourceSystem,
-          targetSystem,
-          businessProblem,
-          syncScope,
-        }),
-      )
-    }
-  } else if (pending.platform === 'OIC' && pending.requestType === 'ENHANCEMENT') {
-    push('changeDescription', businessProblem ?? notes)
-    push('notes', notes)
-  } else if (pending.platform === 'OMFT' && pending.requestType === 'ENHANCEMENT') {
-    push('updateDescription', businessProblem ?? notes)
-    push('notes', notes)
-  } else {
-    push('notes', combineNotes(businessProblem, notes))
-  }
+  // Build 8: flow values only retain optional notes. Articulate business context
+  // into notes; project-level expectedBusinessLogic is applied separately when present.
+  const articulated =
+    proposeIntegrationLogic({
+      sourceSystem,
+      targetSystem,
+      businessProblem,
+      syncScope,
+    }) ?? combineNotes(businessProblem, notes)
+
+  push('notes', articulated ?? notes)
 
   for (const fact of leftoverFacts) {
-    if (fact.value.trim() && KNOWN_FLOW_FIELD_KEYS.has(fact.label.trim())) {
-      push(fact.label.trim(), fact.value)
+    if (fact.label.trim() === 'notes' && fact.value.trim()) {
+      push('notes', fact.value)
     }
   }
 
@@ -322,11 +284,27 @@ export function pendingMetadata(
   return { [PENDING_META_KEY]: pending } as Prisma.InputJsonValue
 }
 
+/**
+ * Materialize a stable draft flow once either technology or request type is known.
+ * The missing identity field becomes UNKNOWN with an unresolved placeholder marker
+ * so the summary can show OMFT + TBD independently.
+ */
 export function isPendingReadyToMaterialize(
   pending: PendingFlowDiscovery,
-): pending is PendingFlowDiscovery & {
-  platform: 'OIC' | 'OMFT'
-  requestType: 'NEW' | 'ENHANCEMENT'
+): boolean {
+  return Boolean(pending.platform || pending.requestType)
+}
+
+export function resolvePendingIdentity(pending: PendingFlowDiscovery): {
+  platform: 'OIC' | 'OMFT' | 'UNKNOWN'
+  requestType: 'NEW' | 'ENHANCEMENT' | 'UNKNOWN'
+  platformProvided: boolean
+  requestTypeProvided: boolean
 } {
-  return Boolean(pending.platform && pending.requestType)
+  return {
+    platform: pending.platform ?? 'UNKNOWN',
+    requestType: pending.requestType ?? 'UNKNOWN',
+    platformProvided: pending.platform != null,
+    requestTypeProvided: pending.requestType != null,
+  }
 }

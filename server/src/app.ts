@@ -5,6 +5,8 @@ import type { Env } from './config/env.js'
 import { parseCorsOrigins } from './config/env.js'
 import { createPrismaClient, type PrismaClient } from './db/prisma.js'
 import { adminRoutes } from './modules/admin/routes.js'
+import { aiAdminRoutes } from './modules/ai-admin/routes.js'
+import { demoDataRoutes } from './modules/demo-data/routes.js'
 import { aiRoutes } from './modules/ai/routes.js'
 import { architectRoutes } from './modules/architect/routes.js'
 import { authRoutes } from './modules/auth/routes.js'
@@ -75,7 +77,7 @@ export async function buildApp(options: BuildAppOptions) {
 
   await app.register(healthRoutes, {
     prisma,
-    serviceVersion: '0.4.0',
+    serviceVersion: '0.7.0',
   })
   await app.register(authRoutes, { prisma, env: options.env })
   await app.register(intakeRoutes, { prisma })
@@ -84,6 +86,33 @@ export async function buildApp(options: BuildAppOptions) {
   await app.register(integrationRoutes, { prisma })
   await app.register(observabilityRoutes, { prisma, env: options.env })
   await app.register(adminRoutes, { prisma })
+  await app.register(aiAdminRoutes, { prisma, env: options.env })
+  await app.register(demoDataRoutes, { prisma, env: options.env })
+
+  // Bootstrap prompt/config registry + evaluation dataset on startup (idempotent).
+  const { ensurePublishedPromptAndConfigRegistry } = await import(
+    './modules/ai-admin/bootstrap.js'
+  )
+  const { ensureEvaluationScenarioDataset } = await import(
+    './modules/ai-admin/evaluation/dataset.js'
+  )
+  await ensurePublishedPromptAndConfigRegistry(prisma, options.env)
+  await ensureEvaluationScenarioDataset(prisma)
+
+  // Best-effort demo identifier migration (OF-* → JIRA-*). Skips on collision.
+  if (options.env.AUTH_MODE === 'demo' && options.env.NODE_ENV !== 'production') {
+    try {
+      const { migrateJiraIssueKeyPrefix } = await import(
+        './modules/demo-data/service.js'
+      )
+      await migrateJiraIssueKeyPrefix(prisma)
+    } catch (error) {
+      app.log.warn(
+        { err: error },
+        'Jira identifier prefix migration skipped',
+      )
+    }
+  }
 
   app.addHook('onClose', async () => {
     await prisma.$disconnect()

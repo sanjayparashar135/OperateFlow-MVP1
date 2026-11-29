@@ -4,6 +4,7 @@ import type {
   IntegrationPlatform,
 } from '../../generated/prisma/client.js'
 import type { CompletenessField } from './completeness.js'
+import { UNKNOWN_FIELD_VALUE } from './template-fields.js'
 
 function isEmpty(value: unknown): boolean {
   if (value === null || value === undefined) return true
@@ -81,7 +82,13 @@ function validateFieldValue(
       if (typeof raw !== 'string') return { error: 'must be a string' }
       return { value: raw.trim() }
     case 'DATE':
-      if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      if (typeof raw !== 'string') {
+        return { error: 'must be a date in YYYY-MM-DD format' }
+      }
+      if (raw === UNKNOWN_FIELD_VALUE) {
+        return { value: UNKNOWN_FIELD_VALUE }
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
         return { error: 'must be a date in YYYY-MM-DD format' }
       }
       return { value: raw }
@@ -148,7 +155,8 @@ export function stripIncompatibleFlowValues(
 
   const next: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(values)) {
-    if (allowed.has(key)) next[key] = value
+    // Preserve internal identity-resolution markers across platform/type changes.
+    if (allowed.has(key) || key.startsWith('_unresolved')) next[key] = value
   }
   return next
 }
