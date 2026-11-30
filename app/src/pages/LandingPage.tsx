@@ -6,6 +6,7 @@ import { PrimaryButton, SecondaryButton } from '../components/ui/Field'
 import { useAuth } from '../context/AuthContext'
 import { ApiError, type DemoPersona } from '../lib/api'
 import { getHomePath } from '../lib/home-path'
+import { formatRoleLabel } from '../lib/roles'
 
 export function LandingPage() {
   const {
@@ -89,35 +90,34 @@ export function LandingPage() {
         }}
       />
 
-      <div className="relative z-10 mx-auto flex min-h-full w-full max-w-6xl flex-col px-6 py-8 sm:px-8 lg:px-10">
-        <header className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <OperateFlowMark className="h-10 w-10" />
-            <span className="text-lg font-semibold tracking-tight text-of-ink">
-              OperateFlow
-            </span>
-          </div>
+      <div className="relative z-10 mx-auto flex min-h-full w-full max-w-7xl flex-col px-6 py-6 sm:px-8 lg:px-12 xl:px-14">
+        <header className="flex items-center justify-end">
           {authMode === 'demo' ? (
             <span className="rounded-md border border-of-border bg-of-surface/90 px-2.5 py-1 text-xs font-medium text-of-ink-muted backdrop-blur-sm">
               Demo environment
             </span>
-          ) : null}
+          ) : (
+            <span className="h-6" aria-hidden="true" />
+          )}
         </header>
 
-        <main className="flex flex-1 flex-col justify-center gap-12 py-12 lg:flex-row lg:items-center lg:gap-16 lg:py-16">
-          <section className="of-landing-copy max-w-lg shrink-0 space-y-4">
+        <main className="flex flex-1 flex-col justify-center gap-10 py-10 lg:flex-row lg:items-center lg:justify-between lg:gap-16 xl:gap-24 lg:py-12">
+          <section className="of-landing-copy max-w-xl shrink-0 space-y-5 lg:max-w-2xl">
             <div className="flex items-center gap-4">
               <OperateFlowMark className="h-14 w-14 sm:h-16 sm:w-16" />
-              <h1 className="m-0 text-4xl font-semibold tracking-tight text-of-ink sm:text-5xl">
+              <h1 className="m-0 text-4xl font-semibold tracking-tight text-of-ink sm:text-5xl lg:text-[3.25rem]">
                 OperateFlow
               </h1>
             </div>
-            <p className="text-xl font-medium leading-snug text-of-ink-secondary sm:text-2xl">
+            <p className="m-0 text-xl font-medium leading-snug text-of-ink-secondary sm:text-2xl">
               AI-Powered Delivery Coordination Platform
+            </p>
+            <p className="m-0 max-w-lg text-sm leading-relaxed tracking-[0.01em] text-of-ink-muted sm:text-[0.95rem]">
+              Smarter Coordination. Complete Visibility. Faster Delivery.
             </p>
 
             {authMode !== 'demo' ? (
-              <div className="flex flex-wrap items-center gap-3 pt-2">
+              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <PrimaryButton
                   type="button"
                   disabled={loading}
@@ -129,24 +129,18 @@ export function LandingPage() {
             ) : null}
           </section>
 
-          <section className="of-landing-cards w-full min-w-0 max-w-md lg:max-w-sm">
+          <section className="of-landing-cards w-full min-w-0 max-w-sm lg:ml-auto lg:w-[22rem] lg:shrink-0 xl:mr-2">
             {authMode === 'demo' ? (
-              <div className="rounded-xl border border-of-border bg-of-surface/95 p-5 shadow-of-panel backdrop-blur-md">
-                <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h2 className="m-0 text-[1.25rem] font-semibold tracking-tight text-of-ink">
-                      Enter as a persona
-                    </h2>
-                    <p className="mt-1 text-sm text-of-ink-muted">
-                      Explore implemented intake, assessment, estimation, and
-                      AI governance capabilities.
-                    </p>
-                  </div>
+              <div className="rounded-xl border border-of-border bg-of-surface/95 p-4 shadow-of-panel backdrop-blur-md">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="m-0 text-base font-semibold tracking-tight text-of-ink">
+                    Enter as a persona
+                  </h2>
                   {user ? (
                     <SecondaryButton
                       type="button"
                       onClick={() => void logout()}
-                      className="!px-3 !py-1.5 text-xs"
+                      className="!px-2.5 !py-1 text-xs"
                     >
                       Clear session
                     </SecondaryButton>
@@ -154,7 +148,7 @@ export function LandingPage() {
                 </div>
 
                 {error ? (
-                  <p className="mb-3 text-sm text-of-danger" role="alert">
+                  <p className="mb-2.5 text-sm text-of-danger" role="alert">
                     {error}
                   </p>
                 ) : null}
@@ -170,6 +164,7 @@ export function LandingPage() {
                     >
                       {personas.map((persona) => {
                         const isSelected = selectedKey === persona.key
+                        const roleLabel = formatRoleLabel(persona.role)
                         return (
                           <li key={persona.key}>
                             <button
@@ -178,7 +173,7 @@ export function LandingPage() {
                               aria-selected={isSelected}
                               disabled={submitting || loading}
                               onClick={() => setSelectedKey(persona.key)}
-                              className={`flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-of-primary/30 disabled:cursor-not-allowed disabled:opacity-60 ${
+                              className={`flex w-full items-center gap-3 px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-of-primary/30 disabled:cursor-not-allowed disabled:opacity-60 ${
                                 isSelected
                                   ? 'bg-of-primary-soft'
                                   : 'bg-of-surface hover:bg-of-canvas'
@@ -196,13 +191,8 @@ export function LandingPage() {
                                   <span className="h-1.5 w-1.5 rounded-full bg-white" />
                                 ) : null}
                               </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block text-sm font-medium text-of-ink">
-                                  {persona.title}
-                                </span>
-                                <span className="mt-0.5 block text-xs text-of-ink-muted">
-                                  {persona.name}
-                                </span>
+                              <span className="min-w-0 flex-1 text-sm font-medium text-of-ink">
+                                {roleLabel}
                               </span>
                             </button>
                           </li>
@@ -210,12 +200,15 @@ export function LandingPage() {
                       })}
                     </ul>
 
-                    <div className="mt-4">
+                    <div className="mt-3">
                       <PrimaryButton
                         type="button"
                         className="w-full justify-center"
                         disabled={
-                          !selectedKey || submitting || loading || personas.length === 0
+                          !selectedKey ||
+                          submitting ||
+                          loading ||
+                          personas.length === 0
                         }
                         onClick={() => void enterWorkspace()}
                       >
