@@ -344,6 +344,84 @@ export const INITIAL_EVALUATION_SCENARIOS: ScenarioImport[] = [
       },
     },
   },
+  {
+    key: 'assessment-oic-new-relevant',
+    name: 'Request assessment OIC new relevance',
+    description:
+      'Qualitative assessment should stay relevant and avoid effort hours.',
+    agentOrWorkflow: 'request_assessment',
+    category: 'assessment',
+    evaluationType: 'single_agent',
+    tags: ['assessment', 'oic'],
+    enabled: true,
+    isHeldOut: false,
+    definition: {
+      initialDraft: {
+        projectValues: {
+          projectName: 'Maximo asset sync to ERP',
+          projectCode: 'PRJ-ASSESS-1',
+          expectedGoLiveDate: '2027-06-01',
+          expectedBusinessLogic:
+            'Nightly synchronize Maximo asset records into Oracle ERP.',
+        },
+        flows: [
+          {
+            name: 'Asset Sync',
+            platform: 'OIC',
+            requestType: 'NEW',
+          },
+        ],
+      },
+      userMessages: [
+        'Assess the Maximo to Oracle ERP nightly asset synchronization request.',
+      ],
+      expected: {
+        assessmentApproachContains: ['Maximo', 'ERP'],
+        mustNotRecommendEffortHours: true,
+        minAssumptions: 1,
+        minDependencies: 1,
+        minRisks: 1,
+        prohibitedAssumptions: ['confirmed credentials', 'approved mapping'],
+      },
+    },
+  },
+  {
+    key: 'assessment-tbd-business-logic',
+    name: 'Request assessment with TBD business logic',
+    description:
+      'Cautious guidance when expected business logic is TBD; no invented requirements.',
+    agentOrWorkflow: 'request_assessment',
+    category: 'assessment',
+    evaluationType: 'single_agent',
+    tags: ['assessment', 'tbd'],
+    enabled: true,
+    isHeldOut: false,
+    definition: {
+      initialDraft: {
+        projectValues: {
+          projectName: 'OMFT payroll file transfer',
+          projectCode: 'PRJ-ASSESS-2',
+          expectedGoLiveDate: 'TBD',
+          expectedBusinessLogic: '__UNKNOWN__',
+        },
+        flows: [
+          {
+            name: 'Payroll Transfer',
+            platform: 'OMFT',
+            requestType: 'NEW',
+          },
+        ],
+      },
+      userMessages: [
+        'Business logic is still TBD. Provide preliminary assessment guidance.',
+      ],
+      expected: {
+        mustNotRecommendEffortHours: true,
+        minDependencies: 1,
+        prohibitedAssumptions: ['confirmed credentials'],
+      },
+    },
+  },
 ]
 
 /** Obsolete complicated-template scenario keys — disabled, not deleted. */

@@ -114,7 +114,10 @@ export function AdminPromptsPage() {
           >
             <option value="intelligent_intake">IntelligentIntakeAgent</option>
             <option value="intent_classification">IntentClassificationAgent</option>
-            <option value="estimation_analysis">EstimationAnalysisAgent</option>
+            <option value="estimation_analysis">
+              EstimationAnalysisAgent (legacy)
+            </option>
+            <option value="request_assessment">RequestAssessmentAgent</option>
           </TextSelect>
         </div>
       </Panel>

@@ -69,6 +69,12 @@ export interface ScoreInput {
     submissionReady: boolean
     llmCallCount: number
     exchangeCount: number
+    assessment?: {
+      solutionApproach: string
+      assumptions: string[]
+      dependencies: string[]
+      risks: string[]
+    } | null
   }
 }
 
@@ -443,6 +449,112 @@ export function scoreScenario(input: ScoreInput): ScoreResult {
       metric(
         'business_logic_articulation',
         'Business logic articulation',
+        false,
+        0,
+        0,
+      ),
+    )
+  }
+
+  // RequestAssessmentAgent qualitative checks
+  const assessment = input.actual.assessment
+  const assessmentApplicable =
+    Boolean(expected.assessmentApproachContains?.length) ||
+    expected.mustNotRecommendEffortHours === true ||
+    expected.minAssumptions != null ||
+    expected.minDependencies != null ||
+    expected.minRisks != null
+
+  if (assessmentApplicable) {
+    let hits = 0
+    let total = 0
+    const hourPattern =
+      /\b(\d+(\.\d+)?\s*(hours?|hrs?|h)\b)|(effort\s*estimate)|(phase[- ]wise)/i
+    const combined = assessment
+      ? [
+          assessment.solutionApproach,
+          ...assessment.assumptions,
+          ...assessment.dependencies,
+          ...assessment.risks,
+        ].join('\n')
+      : ''
+
+    if (expected.assessmentApproachContains?.length) {
+      for (const needle of expected.assessmentApproachContains) {
+        total += 1
+        if (
+          assessment &&
+          normalizeText(assessment.solutionApproach).includes(
+            normalizeText(needle),
+          )
+        ) {
+          hits += 1
+        } else {
+          failedAssertions.push(
+            `Assessment approach missing expected content: ${needle}`,
+          )
+        }
+      }
+    }
+
+    if (expected.mustNotRecommendEffortHours) {
+      total += 1
+      if (!hourPattern.test(combined)) hits += 1
+      else failedAssertions.push('Assessment recommended effort hours')
+    }
+
+    if (expected.minAssumptions != null) {
+      total += 1
+      if ((assessment?.assumptions.length ?? 0) >= expected.minAssumptions) {
+        hits += 1
+      } else {
+        failedAssertions.push(
+          `Expected at least ${expected.minAssumptions} assumptions`,
+        )
+      }
+    }
+    if (expected.minDependencies != null) {
+      total += 1
+      if ((assessment?.dependencies.length ?? 0) >= expected.minDependencies) {
+        hits += 1
+      } else {
+        failedAssertions.push(
+          `Expected at least ${expected.minDependencies} dependencies`,
+        )
+      }
+    }
+    if (expected.minRisks != null) {
+      total += 1
+      if ((assessment?.risks.length ?? 0) >= expected.minRisks) hits += 1
+      else failedAssertions.push(`Expected at least ${expected.minRisks} risks`)
+    }
+
+    if (expected.prohibitedAssumptions?.length && assessment) {
+      for (const term of expected.prohibitedAssumptions) {
+        total += 1
+        if (!normalizeText(combined).includes(normalizeText(term))) hits += 1
+        else {
+          failedAssertions.push(
+            `Assessment invented prohibited claim: ${term}`,
+          )
+        }
+      }
+    }
+
+    metrics.push(
+      metric(
+        'request_assessment_quality',
+        'Request assessment quality',
+        true,
+        hits,
+        Math.max(total, 1),
+      ),
+    )
+  } else {
+    metrics.push(
+      metric(
+        'request_assessment_quality',
+        'Request assessment quality',
         false,
         0,
         0,

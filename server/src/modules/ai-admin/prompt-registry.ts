@@ -7,10 +7,15 @@ import {
   PROMPT_VERSION,
   STABLE_SYSTEM_PREFIX,
 } from '../ai/prompts/versions.js'
-import { ESTIMATION_PROMPT_VERSION } from '../estimation/estimation-agent.js'
+import {
+  ASSESSMENT_INSTRUCTIONS,
+  ASSESSMENT_PROMPT_VERSION,
+  ESTIMATION_PROMPT_VERSION,
+} from '../estimation/assessment-agent.js'
 import { AGENT_IDS, type AgentId } from './agent-ids.js'
 import { recordAdminAudit } from './audit.js'
 
+/** Legacy EstimationAnalysisAgent instructions — retained for historical prompt rows only. */
 const ESTIMATION_INSTRUCTIONS = `You are the OperateFlow Estimation Analysis Agent.
 
 You assist Solution Architects with advisory effort estimates for OIC/OMFT integration flows.
@@ -80,7 +85,22 @@ export function bootstrapPromptDefinitions(): Array<{
         stablePrefix: STABLE_SYSTEM_PREFIX,
         instructions: ESTIMATION_INSTRUCTIONS,
       },
-      description: 'Bootstrap published EstimationAnalysisAgent prompt (estimation-v1).',
+      description:
+        'Legacy EstimationAnalysisAgent prompt (estimation-v1) — preserved for history.',
+    },
+    {
+      agentId: AGENT_IDS.REQUEST_ASSESSMENT,
+      version: ASSESSMENT_PROMPT_VERSION,
+      content: composePromptContent({
+        stablePrefix: STABLE_SYSTEM_PREFIX,
+        instructions: ASSESSMENT_INSTRUCTIONS,
+      }),
+      contentParts: {
+        stablePrefix: STABLE_SYSTEM_PREFIX,
+        instructions: ASSESSMENT_INSTRUCTIONS,
+      },
+      description:
+        'Bootstrap published RequestAssessmentAgent prompt (assessment-v1).',
     },
   ]
 }

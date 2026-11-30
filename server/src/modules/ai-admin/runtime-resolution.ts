@@ -41,6 +41,16 @@ function fallbackPrompt(agentId: AgentId): { content: string; version: string } 
       }),
     }
   }
+  if (agentId === AGENT_IDS.REQUEST_ASSESSMENT) {
+    return {
+      version: 'assessment-v1',
+      content: composePromptContent({
+        stablePrefix: STABLE_SYSTEM_PREFIX,
+        instructions:
+          'You are the OperateFlow Request Assessment Agent. Provide qualitative assessment suggestions only. Do not produce effort hours.',
+      }),
+    }
+  }
   return {
     version: 'estimation-v1',
     content: composePromptContent({

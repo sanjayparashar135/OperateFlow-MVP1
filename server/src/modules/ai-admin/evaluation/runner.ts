@@ -130,6 +130,90 @@ async function runSingleAgentIntent(input: {
   }
 }
 
+async function runSingleAgentRequestAssessment(input: {
+  prisma: PrismaClient
+  env: Env
+  userId: string
+  runId: string
+  definition: ScenarioDefinition
+  runtimeOverrides?: {
+    promptVersion?: string
+    modelConfigVersion?: string
+  }
+  arm: string
+}) {
+  const { runRequestAssessmentAgent, validateRequestAssessmentOutput } =
+    await import('../../estimation/assessment-agent.js')
+  const client = createOpenAiClient(input.env)
+  const projectValues = input.definition.initialDraft?.projectValues ?? {}
+  const flow = input.definition.initialDraft?.flows?.[0]
+  const trace = await startTrace(input.prisma, {
+    correlationId: `eval-${input.runId}-${Date.now()}`,
+    userId: input.userId,
+    workflowName: 'evaluation_request_assessment',
+    executionType: input.arm === 'candidate' ? 'CANDIDATE_TEST' : 'EVALUATION',
+    evaluationRunId: input.runId,
+    agentName: 'RequestAssessmentAgent',
+    promptVersion: input.runtimeOverrides?.promptVersion,
+    modelConfigVersion: input.runtimeOverrides?.modelConfigVersion,
+  })
+  try {
+    const agentOut = await runRequestAssessmentAgent({
+      prisma: input.prisma,
+      env: input.env,
+      client,
+      traceId: trace.id,
+      currentRequest: {
+        requestTitle: projectValues.projectName ?? null,
+        projectCode: projectValues.projectCode ?? null,
+        expectedGoLiveDate: projectValues.expectedGoLiveDate ?? null,
+        expectedBusinessLogic: projectValues.expectedBusinessLogic ?? null,
+        platform: flow?.platform ?? 'UNKNOWN',
+        requestType: flow?.requestType ?? 'UNKNOWN',
+        evaluationNote: input.definition.userMessages[0],
+      },
+      historicalAssessments: [],
+      forceDebugCapture: true,
+      runtimeOverrides: {
+        ...input.runtimeOverrides,
+        forceDebugCapture: true,
+      },
+    })
+    const validated = validateRequestAssessmentOutput(agentOut.result)
+    if (!validated.ok) {
+      throw new Error(validated.errors.join('; '))
+    }
+    await finishTrace(input.prisma, trace.id, {
+      status: 'SUCCEEDED',
+      usdToCad: input.env.OPENAI_USD_TO_CAD,
+      agentName: 'RequestAssessmentAgent',
+      promptVersion: agentOut.promptVersion,
+      modelConfigVersion: agentOut.modelConfigVersion,
+    })
+    const traceRow = await input.prisma.aiTrace.findUnique({
+      where: { id: trace.id },
+    })
+    return {
+      parsed: validated.result,
+      assistantText: [
+        validated.result.solutionApproach,
+        ...validated.result.assumptions,
+        ...validated.result.dependencies,
+        ...validated.result.risks,
+      ].join('\n'),
+      traceId: trace.id,
+      estimatedCostCad: traceRow?.estimatedCostCad ?? 0,
+    }
+  } catch (error) {
+    await finishTrace(input.prisma, trace.id, {
+      status: 'FAILED',
+      usdToCad: input.env.OPENAI_USD_TO_CAD,
+      errorCategory: 'evaluation',
+    }).catch(() => undefined)
+    throw error
+  }
+}
+
 async function executeScenario(input: {
   prisma: PrismaClient
   env: Env
@@ -213,6 +297,66 @@ async function executeScenario(input: {
         flows: [],
         missingRequired: [],
         submissionReady: false,
+      },
+    }
+  }
+
+  if (input.scenario.agentOrWorkflow === 'request_assessment') {
+    const assessmentResult = await runSingleAgentRequestAssessment({
+      prisma: input.prisma,
+      env: input.env,
+      userId: input.userId,
+      runId: input.runId,
+      definition,
+      runtimeOverrides: input.runtimeOverrides,
+      arm: input.arm,
+    })
+    traceIds.push(assessmentResult.traceId)
+    transcript.push(
+      { role: 'USER', content: definition.userMessages[0]! },
+      {
+        role: 'ASSISTANT',
+        content: assessmentResult.assistantText,
+      },
+    )
+    llmCallCount = 1
+    estimatedCostCad = assessmentResult.estimatedCostCad
+
+    const score = scoreScenario({
+      definition,
+      intents: ['request_assessment'],
+      assistantMessages: [assessmentResult.assistantText],
+      followUpQuestions: [],
+      actual: {
+        projectValues: definition.initialDraft?.projectValues ?? {},
+        flows: (definition.initialDraft?.flows ?? []).map((flow) => ({
+          platform: flow.platform,
+          requestType: flow.requestType,
+          values: flow.values ?? {},
+        })),
+        missingRequired: [],
+        submissionReady: false,
+        llmCallCount,
+        exchangeCount: 1,
+        assessment: assessmentResult.parsed,
+      },
+    })
+
+    return {
+      score,
+      transcript,
+      traceIds,
+      latencyMs: Date.now() - startedAt,
+      estimatedCostCad,
+      llmCallCount,
+      exchangeCount: 1,
+      actual: {
+        intents: ['request_assessment'],
+        projectValues: definition.initialDraft?.projectValues ?? {},
+        flows: definition.initialDraft?.flows ?? [],
+        missingRequired: [],
+        submissionReady: false,
+        assessment: assessmentResult.parsed,
       },
     }
   }

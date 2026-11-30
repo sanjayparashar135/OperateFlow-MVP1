@@ -4,15 +4,22 @@ import type { Env } from '../../config/env.js'
 import type { PrismaClient } from '../../db/prisma.js'
 import {
   applyAiSuggestionToDraft,
+  confirmFlowClassification,
   finalizeAssessment,
   getOrCreateAssessmentDraft,
   listAssessmentQueue,
   saveAssessmentDraft,
 } from '../estimation/assessment-service.js'
 import {
-  generateAiEstimate,
+  applyAiAssessmentSuggestion,
+  ensureRequestAssessmentGeneration,
   previewHistoricalEligibility,
 } from '../estimation/estimation-service.js'
+import {
+  ensureAssessmentBaseline,
+  resolveReferenceTitles,
+  snapshotReferenceIssueKeys,
+} from '../estimation/baseline-service.js'
 import { ESTIMATION_CATEGORIES } from '../estimation/categories.js'
 import { OpenAiNotConfiguredError } from '../ai/openai-client.js'
 
@@ -152,15 +159,30 @@ export const architectRoutes: FastifyPluginAsync<
         })
       }
 
+      await ensureAssessmentBaseline(options.prisma, { flowId: flow.id })
+
+      const refreshed = await options.prisma.flowAssessment.findUniqueOrThrow({
+        where: { id: assessment.id },
+      })
+
       const historical = await previewHistoricalEligibility(
         options.prisma,
         flow.id,
       )
 
+      const titles = await resolveReferenceTitles(options.prisma, [
+        ...snapshotReferenceIssueKeys(refreshed.historicalBaselineSnapshot),
+        ...historical.historical.map((item) => item.issueKey),
+      ])
+
       return {
-        flow,
-        assessment,
+        flow: {
+          ...flow,
+          assessment: refreshed,
+        },
+        assessment: refreshed,
         historical,
+        referenceTitles: Object.fromEntries(titles),
         estimationCategories: ESTIMATION_CATEGORIES,
         requestId: request.requestId,
       }
@@ -186,6 +208,7 @@ export const architectRoutes: FastifyPluginAsync<
           sitHours: z.number().nonnegative().nullable().optional(),
           uatHours: z.number().nonnegative().nullable().optional(),
           productionHours: z.number().nonnegative().nullable().optional(),
+          estimationAdjustmentReason: z.string().nullable().optional(),
         })
         .parse(request.body)
 
@@ -197,7 +220,11 @@ export const architectRoutes: FastifyPluginAsync<
         })
         return { assessment, requestId: request.requestId }
       } catch (error) {
-        const err = error as { statusCode?: number; message?: string; code?: string }
+        const err = error as {
+          statusCode?: number
+          message?: string
+          code?: string
+        }
         if (err.statusCode) {
           return reply.status(err.statusCode).send({
             error: err.code ?? 'assessment_error',
@@ -230,6 +257,7 @@ export const architectRoutes: FastifyPluginAsync<
           sitHours: z.number().nonnegative().optional(),
           uatHours: z.number().nonnegative().optional(),
           productionHours: z.number().nonnegative().optional(),
+          estimationAdjustmentReason: z.string().nullable().optional(),
         })
         .parse(request.body)
 
@@ -241,7 +269,11 @@ export const architectRoutes: FastifyPluginAsync<
         })
         return { assessment, requestId: request.requestId }
       } catch (error) {
-        const err = error as { statusCode?: number; message?: string; code?: string }
+        const err = error as {
+          statusCode?: number
+          message?: string
+          code?: string
+        }
         if (err.statusCode) {
           return reply.status(err.statusCode).send({
             error: err.code ?? 'finalize_error',
@@ -282,6 +314,139 @@ export const architectRoutes: FastifyPluginAsync<
   )
 
   app.post(
+    '/api/v1/architect/flows/:flowId/historical/refresh',
+    { preHandler: [requireAssess] },
+    async (request, reply) => {
+      const params = z
+        .object({ flowId: z.string().min(1) })
+        .parse(request.params)
+      try {
+        await getOrCreateAssessmentDraft(options.prisma, {
+          flowId: params.flowId,
+          architectId: request.user!.id,
+        })
+        const baseline = await ensureAssessmentBaseline(options.prisma, {
+          flowId: params.flowId,
+          forceRefresh: true,
+          sourceOverride: 'refreshed',
+        })
+        const historical = await previewHistoricalEligibility(
+          options.prisma,
+          params.flowId,
+        )
+        return { baseline, historical, requestId: request.requestId }
+      } catch (error) {
+        const err = error as {
+          statusCode?: number
+          message?: string
+          code?: string
+        }
+        if (err.statusCode) {
+          return reply.status(err.statusCode).send({
+            error: err.code ?? 'refresh_failed',
+            message: err.message,
+            requestId: request.requestId,
+          })
+        }
+        throw error
+      }
+    },
+  )
+
+  app.post(
+    '/api/v1/architect/flows/:flowId/classification',
+    { preHandler: [requireAssess] },
+    async (request, reply) => {
+      const params = z
+        .object({ flowId: z.string().min(1) })
+        .parse(request.params)
+      const body = z
+        .object({
+          platform: z.enum(['OIC', 'OMFT']),
+          requestType: z.enum(['NEW', 'ENHANCEMENT']),
+        })
+        .parse(request.body)
+      try {
+        const flow = await confirmFlowClassification(options.prisma, {
+          flowId: params.flowId,
+          architectId: request.user!.id,
+          ...body,
+        })
+        const historical = await previewHistoricalEligibility(
+          options.prisma,
+          params.flowId,
+        )
+        return { flow, historical, requestId: request.requestId }
+      } catch (error) {
+        const err = error as {
+          statusCode?: number
+          message?: string
+          code?: string
+        }
+        if (err.statusCode) {
+          return reply.status(err.statusCode).send({
+            error: err.code ?? 'classification_failed',
+            message: err.message,
+            requestId: request.requestId,
+          })
+        }
+        throw error
+      }
+    },
+  )
+
+  app.post(
+    '/api/v1/architect/flows/:flowId/ai-assessment',
+    { preHandler: [requireAssess] },
+    async (request, reply) => {
+      const params = z
+        .object({ flowId: z.string().min(1) })
+        .parse(request.params)
+      const body = z
+        .object({
+          forceRegenerate: z.boolean().optional(),
+        })
+        .parse(request.body ?? {})
+
+      try {
+        const result = await ensureRequestAssessmentGeneration(
+          options.prisma,
+          options.env,
+          {
+            flowId: params.flowId,
+            architectId: request.user!.id,
+            correlationId: request.requestId,
+            forceRegenerate: body.forceRegenerate,
+          },
+        )
+        return { ...result, requestId: request.requestId }
+      } catch (error) {
+        if (error instanceof OpenAiNotConfiguredError) {
+          return reply.status(503).send({
+            error: error.code,
+            message: error.message,
+            requestId: request.requestId,
+          })
+        }
+        const err = error as {
+          statusCode?: number
+          message?: string
+          code?: string
+        }
+        if (err.statusCode) {
+          return reply.status(err.statusCode).send({
+            error: err.code ?? 'ai_assessment_failed',
+            message: err.message,
+            requestId: request.requestId,
+          })
+        }
+        throw error
+      }
+    },
+  )
+
+  /** @deprecated Prefer /ai-assessment — kept for transitional clients. */
+  app.post(
     '/api/v1/architect/flows/:flowId/ai-estimate',
     { preHandler: [requireAssess] },
     async (request, reply) => {
@@ -290,11 +455,15 @@ export const architectRoutes: FastifyPluginAsync<
         .parse(request.params)
 
       try {
-        const result = await generateAiEstimate(options.prisma, options.env, {
-          flowId: params.flowId,
-          architectId: request.user!.id,
-          correlationId: request.requestId,
-        })
+        const result = await ensureRequestAssessmentGeneration(
+          options.prisma,
+          options.env,
+          {
+            flowId: params.flowId,
+            architectId: request.user!.id,
+            correlationId: request.requestId,
+          },
+        )
         return { ...result, requestId: request.requestId }
       } catch (error) {
         if (error instanceof OpenAiNotConfiguredError) {
@@ -328,10 +497,38 @@ export const architectRoutes: FastifyPluginAsync<
       const params = z
         .object({ flowId: z.string().min(1) })
         .parse(request.params)
+      const body = z
+        .object({
+          confirmOverwrite: z.boolean().optional(),
+          fields: z
+            .array(
+              z.enum([
+                'solutionApproach',
+                'assumptions',
+                'dependencies',
+                'risksConstraints',
+              ]),
+            )
+            .optional(),
+          /** When true, apply historical averages to hours instead of AI text. */
+          applyHistoricalHours: z.boolean().optional(),
+        })
+        .parse(request.body ?? {})
+
       try {
-        const assessment = await applyAiSuggestionToDraft(options.prisma, {
+        if (body.applyHistoricalHours) {
+          const assessment = await applyAiSuggestionToDraft(options.prisma, {
+            flowId: params.flowId,
+            architectId: request.user!.id,
+            confirmOverwrite: body.confirmOverwrite,
+          })
+          return { assessment, requestId: request.requestId }
+        }
+        const assessment = await applyAiAssessmentSuggestion(options.prisma, {
           flowId: params.flowId,
           architectId: request.user!.id,
+          fields: body.fields,
+          confirmOverwrite: body.confirmOverwrite,
         })
         return { assessment, requestId: request.requestId }
       } catch (error) {
@@ -343,6 +540,43 @@ export const architectRoutes: FastifyPluginAsync<
         if (err.statusCode) {
           return reply.status(err.statusCode).send({
             error: err.code ?? 'apply_suggestion_failed',
+            message: err.message,
+            requestId: request.requestId,
+          })
+        }
+        throw error
+      }
+    },
+  )
+
+  app.post(
+    '/api/v1/architect/flows/:flowId/use-historical-averages',
+    { preHandler: [requireAssess] },
+    async (request, reply) => {
+      const params = z
+        .object({ flowId: z.string().min(1) })
+        .parse(request.params)
+      const body = z
+        .object({
+          confirmOverwrite: z.boolean().optional(),
+        })
+        .parse(request.body ?? {})
+      try {
+        const assessment = await applyAiSuggestionToDraft(options.prisma, {
+          flowId: params.flowId,
+          architectId: request.user!.id,
+          confirmOverwrite: body.confirmOverwrite,
+        })
+        return { assessment, requestId: request.requestId }
+      } catch (error) {
+        const err = error as {
+          statusCode?: number
+          message?: string
+          code?: string
+        }
+        if (err.statusCode) {
+          return reply.status(err.statusCode).send({
+            error: err.code ?? 'apply_historical_failed',
             message: err.message,
             requestId: request.requestId,
           })

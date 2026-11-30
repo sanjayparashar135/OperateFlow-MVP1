@@ -4,7 +4,6 @@ import { DatabaseJiraIntegration } from '../integrations/jira-db.js'
 import { deriveProjectStatus, jiraStatusForFlow } from '../lifecycle/status.js'
 import {
   ESTIMATION_CATEGORIES,
-  aiBreakdownFromAssessment,
   breakdownFromAssessment,
   emptyBreakdown,
   sumBreakdown,
@@ -195,6 +194,7 @@ export async function saveAssessmentDraft(
     sitHours?: number | null
     uatHours?: number | null
     productionHours?: number | null
+    estimationAdjustmentReason?: string | null
   },
 ) {
   const assessment = await getOrCreateAssessmentDraft(prisma, {
@@ -277,6 +277,10 @@ export async function saveAssessmentDraft(
       uatHours: nextUat,
       productionHours: nextProduction,
       totalHours,
+      estimationAdjustmentReason:
+        input.estimationAdjustmentReason !== undefined
+          ? input.estimationAdjustmentReason
+          : assessment.estimationAdjustmentReason,
     },
   })
 
@@ -284,32 +288,17 @@ export async function saveAssessmentDraft(
   return updated
 }
 
+/** Apply historical average hours onto architect draft hours. */
 export async function applyAiSuggestionToDraft(
   prisma: PrismaClient,
-  input: { flowId: string; architectId: string },
+  input: {
+    flowId: string
+    architectId: string
+    confirmOverwrite?: boolean
+  },
 ) {
-  const assessment = await getOrCreateAssessmentDraft(prisma, input)
-  if (assessment.status === 'FINALIZED') {
-    throw Object.assign(new Error('Assessment is already finalized'), {
-      statusCode: 409,
-    })
-  }
-  const ai = aiBreakdownFromAssessment(assessment)
-  if (!ai) {
-    throw Object.assign(new Error('No AI suggestion available to apply'), {
-      statusCode: 400,
-    })
-  }
-
-  return saveAssessmentDraft(prisma, {
-    flowId: input.flowId,
-    architectId: input.architectId,
-    discoveryHours: ai.discovery,
-    developmentHours: ai.development,
-    sitHours: ai.sit,
-    uatHours: ai.uat,
-    productionHours: ai.production,
-  })
+  const { applyHistoricalAveragesToDraft } = await import('./baseline-service.js')
+  return applyHistoricalAveragesToDraft(prisma, input)
 }
 
 export async function finalizeAssessment(
@@ -328,6 +317,7 @@ export async function finalizeAssessment(
     sitHours?: number
     uatHours?: number
     productionHours?: number
+    estimationAdjustmentReason?: string | null
   },
 ) {
   if (!input.confirm) {
@@ -350,6 +340,7 @@ export async function finalizeAssessment(
     sitHours: input.sitHours,
     uatHours: input.uatHours,
     productionHours: input.productionHours,
+    estimationAdjustmentReason: input.estimationAdjustmentReason,
   })
 
   const flow = await prisma.intakeFlow.findUniqueOrThrow({
@@ -387,6 +378,35 @@ export async function finalizeAssessment(
     })
   }
 
+  const { hoursDifferFromBaseline } = await import('./baseline-service.js')
+  const { parseHistoricalSnapshot } = await import('./historical.js')
+  const baseline = parseHistoricalSnapshot(
+    flow.assessment.historicalBaselineSnapshot,
+  )
+  const differs = hoursDifferFromBaseline(
+    {
+      discoveryHours: validated.breakdown.discovery,
+      developmentHours: validated.breakdown.development,
+      sitHours: validated.breakdown.sit,
+      uatHours: validated.breakdown.uat,
+      productionHours: validated.breakdown.production,
+    },
+    baseline,
+  )
+  const reason = (
+    input.estimationAdjustmentReason ??
+    flow.assessment.estimationAdjustmentReason ??
+    ''
+  ).trim()
+  if (differs && reason.length < 8) {
+    throw Object.assign(
+      new Error(
+        'Estimation adjustment reason is required when architect hours differ from the historical baseline',
+      ),
+      { statusCode: 400, code: 'ADJUSTMENT_REASON_REQUIRED' },
+    )
+  }
+
   const totalHours = sumBreakdown(validated.breakdown)
   const finalizedAt = new Date()
 
@@ -413,6 +433,7 @@ export async function finalizeAssessment(
         dependencies: input.dependencies ?? flow.assessment!.dependencies,
         risksConstraints:
           input.risksConstraints ?? flow.assessment!.risksConstraints,
+        estimationAdjustmentReason: differs ? reason : reason || null,
       },
     })
 
@@ -454,4 +475,83 @@ export async function finalizeAssessment(
       },
     })
   })
+}
+
+/**
+ * Architect confirms or corrects technology / request type for estimation matching.
+ * Preserves original submitted values inside flow.values for auditability.
+ */
+export async function confirmFlowClassification(
+  prisma: PrismaClient,
+  input: {
+    flowId: string
+    architectId: string
+    platform: 'OIC' | 'OMFT'
+    requestType: 'NEW' | 'ENHANCEMENT'
+  },
+) {
+  const flow = await prisma.intakeFlow.findUnique({
+    where: { id: input.flowId },
+    include: {
+      request: true,
+      jiraRecord: true,
+      assessment: true,
+    },
+  })
+  if (!flow || flow.request.status === 'DRAFT') {
+    throw Object.assign(new Error('Flow not found'), { statusCode: 404 })
+  }
+  if (flow.assessment?.status === 'FINALIZED') {
+    throw Object.assign(
+      new Error('Cannot change classification on a finalized assessment'),
+      { statusCode: 409, code: 'ALREADY_FINALIZED' },
+    )
+  }
+
+  const previousValues = asRecord(flow.values)
+  const nextValues = {
+    ...previousValues,
+    platform: input.platform,
+    flowRequestType: input.requestType,
+    _submittedPlatform: previousValues._submittedPlatform ?? flow.platform,
+    _submittedRequestType:
+      previousValues._submittedRequestType ?? flow.requestType,
+    _classificationConfirmedBy: input.architectId,
+    _classificationConfirmedAt: new Date().toISOString(),
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const nextFlow = await tx.intakeFlow.update({
+      where: { id: flow.id },
+      data: {
+        platform: input.platform,
+        requestType: input.requestType,
+        values: nextValues as Prisma.InputJsonValue,
+      },
+      include: { jiraRecord: true, assessment: true },
+    })
+
+    if (flow.jiraRecord) {
+      await tx.jiraStg.update({
+        where: { id: flow.jiraRecord.id },
+        data: {
+          platform: input.platform,
+          requestType: input.requestType,
+        },
+      })
+    }
+
+    return nextFlow
+  })
+
+  if (updated.assessment) {
+    const { ensureAssessmentBaseline } = await import('./baseline-service.js')
+    await ensureAssessmentBaseline(prisma, {
+      flowId: flow.id,
+      forceRefresh: true,
+      sourceOverride: 'reclassified',
+    })
+  }
+
+  return updated
 }

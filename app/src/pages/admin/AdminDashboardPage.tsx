@@ -76,7 +76,9 @@ function agentLabel(agentId: string): string {
     case 'intelligent_intake':
       return 'Intelligent Intake'
     case 'estimation_analysis':
-      return 'Estimation Analysis'
+      return 'Estimation Analysis (legacy)'
+    case 'request_assessment':
+      return 'Request Assessment'
     default:
       return agentId
   }

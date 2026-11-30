@@ -53,6 +53,7 @@ const agentIdSchema = z.enum([
   AGENT_IDS.INTENT_CLASSIFICATION,
   AGENT_IDS.INTELLIGENT_INTAKE,
   AGENT_IDS.ESTIMATION_ANALYSIS,
+  AGENT_IDS.REQUEST_ASSESSMENT,
 ])
 
 export const aiAdminRoutes: FastifyPluginAsync<AiAdminRoutesOptions> = async (

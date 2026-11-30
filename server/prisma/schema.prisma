@@ -187,20 +187,23 @@ model IntakeRequest {
 }
 
 model IntakeFlow {
-  id               String               @id @default(cuid())
-  requestId        String
-  flowKey          String
-  name             String
-  platform         IntegrationPlatform
-  requestType      FlowRequestType
-  sortOrder        Int                  @default(0)
-  values           Json                 @default("{}")
-  assessmentStatus FlowAssessmentStatus @default(PENDING_ASSESSMENT)
-  createdAt        DateTime             @default(now())
-  updatedAt        DateTime             @updatedAt
-  request          IntakeRequest        @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  jiraRecord       JiraStg?
-  assessment       FlowAssessment?
+  id                           String               @id @default(cuid())
+  requestId                    String
+  flowKey                      String
+  name                         String
+  platform                     IntegrationPlatform
+  requestType                  FlowRequestType
+  sortOrder                    Int                  @default(0)
+  values                       Json                 @default("{}")
+  assessmentStatus             FlowAssessmentStatus @default(PENDING_ASSESSMENT)
+  /// Indicative historical estimate captured at requester submission (provenance).
+  indicativeEstimationSnapshot Json?
+  indicativeEstimationAt       DateTime?
+  createdAt                    DateTime             @default(now())
+  updatedAt                    DateTime             @updatedAt
+  request                      IntakeRequest        @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  jiraRecord                   JiraStg?
+  assessment                   FlowAssessment?
 
   @@unique([requestId, flowKey])
   @@index([requestId, sortOrder])
@@ -260,45 +263,64 @@ model JiraStg {
 }
 
 model FlowAssessment {
-  id                       String                 @id @default(cuid())
-  requestId                String
-  flowId                   String                 @unique
-  architectId              String
-  status                   AssessmentRecordStatus @default(DRAFT)
-  solutionApproach         String                 @default("") @db.Text
-  assessmentNotes          String                 @default("") @db.Text
-  assumptions              String                 @default("") @db.Text
-  dependencies             String                 @default("") @db.Text
-  risksConstraints         String                 @default("") @db.Text
-  discoveryHours           Float?
-  developmentHours         Float?
-  sitHours                 Float?
-  uatHours                 Float?
-  productionHours          Float?
-  totalHours               Float?
-  aiSuggestedDiscovery     Float?
-  aiSuggestedDevelopment   Float?
-  aiSuggestedSit           Float?
-  aiSuggestedUat           Float?
-  aiSuggestedProduction    Float?
-  aiSuggestedTotal         Float?
-  aiRationale              String?                @db.Text
-  aiAssumptions            String?                @db.Text
-  aiLimitations            String?                @db.Text
-  aiUncertainty            String?                @db.Text
-  aiHistoricalRefs         Json?
-  aiGeneratedAt            DateTime?
-  finalizedAt              DateTime?
-  createdAt                DateTime               @default(now())
-  updatedAt                DateTime               @updatedAt
-  request                  IntakeRequest          @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  flow                     IntakeFlow             @relation(fields: [flowId], references: [id], onDelete: Cascade)
-  architect                User                   @relation(fields: [architectId], references: [id])
-  jiraRecord               JiraStg?
+  id                            String                 @id @default(cuid())
+  requestId                     String
+  flowId                        String                 @unique
+  architectId                   String
+  status                        AssessmentRecordStatus @default(DRAFT)
+  solutionApproach              String                 @default("") @db.Text
+  assessmentNotes               String                 @default("") @db.Text
+  assumptions                   String                 @default("") @db.Text
+  dependencies                  String                 @default("") @db.Text
+  risksConstraints              String                 @default("") @db.Text
+  discoveryHours                Float?
+  developmentHours              Float?
+  sitHours                      Float?
+  uatHours                      Float?
+  productionHours               Float?
+  totalHours                    Float?
+  /// Historical phase averages (not LLM-suggested hours). Kept column names for compatibility.
+  aiSuggestedDiscovery          Float?
+  aiSuggestedDevelopment        Float?
+  aiSuggestedSit                Float?
+  aiSuggestedUat                Float?
+  aiSuggestedProduction         Float?
+  aiSuggestedTotal              Float?
+  /// Legacy estimation rationale; unused by RequestAssessmentAgent.
+  aiRationale                   String?                @db.Text
+  /// AI-suggested assumptions (advisory). Architect field remains `assumptions`.
+  aiAssumptions                 String?                @db.Text
+  aiLimitations                 String?                @db.Text
+  aiUncertainty                 String?                @db.Text
+  aiHistoricalRefs              Json?
+  aiGeneratedAt                 DateTime?
+  /// Baseline used during architect assessment (may differ from submission indicative).
+  historicalBaselineSnapshot    Json?
+  historicalBaselineAt          DateTime?
+  /// submission | calculated | refreshed | reclassified
+  historicalBaselineSource      String?
+  /// Frozen copy of the submission-time indicative snapshot for comparison.
+  submissionIndicativeSnapshot  Json?
+  estimationAdjustmentReason    String?                @db.Text
+  /// RequestAssessmentAgent generation lifecycle.
+  aiGenerationStatus            String                 @default("NOT_GENERATED")
+  aiGenerationStartedAt         DateTime?
+  aiGenerationError             String?
+  aiSuggestedSolutionApproach   String?                @db.Text
+  aiSuggestedDependencies       String?                @db.Text
+  aiSuggestedRisks              String?                @db.Text
+  finalizedAt                   DateTime?
+  createdAt                     DateTime               @default(now())
+  updatedAt                     DateTime               @updatedAt
+  request                       IntakeRequest          @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  flow                          IntakeFlow             @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  architect                     User                   @relation(fields: [architectId], references: [id])
+  jiraRecord                    JiraStg?
 
   @@index([requestId, status])
   @@index([architectId, updatedAt])
   @@index([status, updatedAt])
+  @@index([aiGenerationStatus])
 }
 
 model LoginRateLimit {

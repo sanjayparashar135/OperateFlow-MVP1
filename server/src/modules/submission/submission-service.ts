@@ -348,6 +348,31 @@ export async function submitRequest(
         jiraRecords,
         submittedAt,
       }
+    }).then(async (result) => {
+      // Indicative historical estimation — never fails a valid submission.
+      try {
+        const { persistIndicativeEstimationsForRequest } = await import(
+          '../estimation/baseline-service.js'
+        )
+        await persistIndicativeEstimationsForRequest(prisma, result.request.id)
+        const withIndicative = await prisma.intakeRequest.findUniqueOrThrow({
+          where: { id: result.request.id },
+          include: {
+            flows: { orderBy: { sortOrder: 'asc' } },
+            requester: {
+              select: { id: true, name: true, email: true, role: true },
+            },
+            serviceNowRecord: true,
+            jiraRecords: { orderBy: { createdAt: 'asc' } },
+            template: {
+              include: { fields: { orderBy: { displayOrder: 'asc' } } },
+            },
+          },
+        })
+        return { ...result, request: withIndicative }
+      } catch {
+        return result
+      }
     })
   } catch (error) {
     const err = error as {

@@ -258,11 +258,81 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
       const { conversations: _conversations, ...requestWithoutConversation } =
         item
 
+      const {
+        requesterVisibleIndicative,
+        resolveReferenceTitles,
+        snapshotReferenceIssueKeys,
+      } = await import('../estimation/baseline-service.js')
+      const { parseHistoricalSnapshot } = await import(
+        '../estimation/historical.js'
+      )
+
+      const referenceTitles = await resolveReferenceTitles(
+        options.prisma,
+        item.flows.flatMap((flow) =>
+          snapshotReferenceIssueKeys(flow.indicativeEstimationSnapshot),
+        ),
+      )
+
+      const flowEstimations = item.flows.map((flow) => {
+        const assessment = flow.assessment
+        const indicative = requesterVisibleIndicative(
+          flow.indicativeEstimationSnapshot,
+          referenceTitles,
+        )
+        const baseline = parseHistoricalSnapshot(
+          assessment?.historicalBaselineSnapshot,
+        )
+        const finalized = assessment?.status === 'FINALIZED'
+        const architectTotal = finalized ? assessment?.totalHours ?? null : null
+        const phaseHours = finalized
+          ? {
+              discovery: assessment?.discoveryHours ?? null,
+              development: assessment?.developmentHours ?? null,
+              sit: assessment?.sitHours ?? null,
+              uat: assessment?.uatHours ?? null,
+              production: assessment?.productionHours ?? null,
+            }
+          : null
+        const adjustmentReason =
+          finalized && assessment?.estimationAdjustmentReason
+            ? assessment.estimationAdjustmentReason
+            : null
+        const historicalTotal = baseline?.averageTotal ?? indicative?.averageTotal ?? null
+        const difference =
+          architectTotal != null && historicalTotal != null
+            ? Number((architectTotal - historicalTotal).toFixed(1))
+            : null
+
+        return {
+          flowId: flow.id,
+          flowKey: flow.flowKey,
+          name: flow.name,
+          platform: flow.platform,
+          requestType: flow.requestType,
+          assessmentStatus: flow.assessmentStatus,
+          jiraIssueKey: flow.jiraRecord?.issueKey ?? null,
+          indicative,
+          finalized: finalized
+            ? {
+                totalHours: architectTotal,
+                phaseHours,
+                adjustmentReason,
+                historicalBaselineTotal: baseline?.averageTotal ?? null,
+                submissionIndicativeTotal: indicative?.averageTotal ?? null,
+                differenceFromHistorical: difference,
+                finalizedAt: assessment?.finalizedAt ?? null,
+              }
+            : null,
+        }
+      })
+
       return {
         request: requestWithoutConversation,
         completeness,
         intakeReadiness,
         estimationCategories: ESTIMATION_CATEGORIES,
+        flowEstimations,
         readOnly: item.status !== 'DRAFT',
         requestId: request.requestId,
       }

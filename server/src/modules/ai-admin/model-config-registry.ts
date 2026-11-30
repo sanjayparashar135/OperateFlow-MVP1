@@ -67,7 +67,16 @@ export function bootstrapConfigDefinitions(env: Env): Array<{
       model: env.OPENAI_PRIMARY_MODEL,
       reasoningEffort: env.OPENAI_REASONING_EFFORT,
       maxOutputTokens: env.OPENAI_MAX_OUTPUT_TOKENS,
-      description: 'Bootstrap EstimationAnalysisAgent model configuration.',
+      description:
+        'Legacy EstimationAnalysisAgent model configuration — preserved for history.',
+    },
+    {
+      agentId: AGENT_IDS.REQUEST_ASSESSMENT,
+      version: 'config-v1',
+      model: env.OPENAI_PRIMARY_MODEL,
+      reasoningEffort: env.OPENAI_REASONING_EFFORT,
+      maxOutputTokens: env.OPENAI_MAX_OUTPUT_TOKENS,
+      description: 'Bootstrap RequestAssessmentAgent model configuration.',
     },
   ]
 }

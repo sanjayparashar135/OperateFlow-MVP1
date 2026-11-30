@@ -131,7 +131,10 @@ export function AdminConfigPage() {
           >
             <option value="intelligent_intake">IntelligentIntakeAgent</option>
             <option value="intent_classification">IntentClassificationAgent</option>
-            <option value="estimation_analysis">EstimationAnalysisAgent</option>
+            <option value="estimation_analysis">
+              EstimationAnalysisAgent (legacy)
+            </option>
+            <option value="request_assessment">RequestAssessmentAgent</option>
           </TextSelect>
         </div>
         <ul className="m-0 mb-4 list-none space-y-2 p-0">

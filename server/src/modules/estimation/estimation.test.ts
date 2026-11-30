@@ -70,6 +70,9 @@ function sampleHistorical(
     estimationBreakdown: breakdown,
     relevanceScore: overrides.relevanceScore ?? 0.5,
     finalizedAt: overrides.finalizedAt ?? new Date('2026-01-15T00:00:00Z'),
+    assessmentId: overrides.assessmentId ?? 'assess-1',
+    flowId: overrides.flowId ?? 'flow-1',
+    requestId: overrides.requestId ?? 'req-1',
   }
 }
 

@@ -52,6 +52,13 @@ export const scenarioDefinitionSchema = z.object({
     acceptableEquivalents: z
       .record(z.string(), z.array(z.string()))
       .optional(),
+    /** RequestAssessmentAgent: solution approach should mention these terms. */
+    assessmentApproachContains: z.array(z.string()).optional(),
+    /** RequestAssessmentAgent: forbid effort-hour recommendations. */
+    mustNotRecommendEffortHours: z.boolean().optional(),
+    minAssumptions: z.number().int().min(0).optional(),
+    minDependencies: z.number().int().min(0).optional(),
+    minRisks: z.number().int().min(0).optional(),
   }),
 })
 
@@ -66,6 +73,7 @@ export const scenarioImportSchema = z.object({
     'intelligent_intake',
     'e2e_intake',
     'estimation_analysis',
+    'request_assessment',
   ]),
   category: z.string().min(1).max(120),
   evaluationType: z.enum(['single_agent', 'single_turn', 'multi_turn']),
