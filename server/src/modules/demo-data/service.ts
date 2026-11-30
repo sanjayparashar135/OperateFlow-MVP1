@@ -352,6 +352,21 @@ export async function deleteBusinessRequest(
       ).count
     }
     affected += (
+      await tx.estimationDecision.deleteMany({ where: { requestId } })
+    ).count
+    affected += (
+      await tx.flowEstimationSnapshot.deleteMany({ where: { requestId } })
+    ).count
+    affected += (
+      await tx.estimationPackage.deleteMany({ where: { requestId } })
+    ).count
+    affected += (
+      await tx.requestHistoryEvent.deleteMany({ where: { requestId } })
+    ).count
+    affected += (
+      await tx.stagingComment.deleteMany({ where: { requestId } })
+    ).count
+    affected += (
       await tx.flowAssessment.deleteMany({ where: { requestId } })
     ).count
     affected += (await tx.jiraStg.deleteMany({ where: { requestId } })).count
@@ -609,6 +624,19 @@ export async function executeDemoReset(
       }
     }
 
+    result.estimationDecisions = (
+      await tx.estimationDecision.deleteMany({})
+    ).count
+    result.flowEstimationSnapshots = (
+      await tx.flowEstimationSnapshot.deleteMany({})
+    ).count
+    result.estimationPackages = (
+      await tx.estimationPackage.deleteMany({})
+    ).count
+    result.requestHistoryEvents = (
+      await tx.requestHistoryEvent.deleteMany({})
+    ).count
+    result.stagingComments = (await tx.stagingComment.deleteMany({})).count
     result.assessments = (await tx.flowAssessment.deleteMany({})).count
     result.jira = (await tx.jiraStg.deleteMany({})).count
     result.serviceNow = (await tx.serviceNowStg.deleteMany({})).count

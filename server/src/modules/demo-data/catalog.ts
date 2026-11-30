@@ -10,7 +10,12 @@ export type DemoTableKey =
   | 'intakeMessage'
   | 'serviceNowStg'
   | 'jiraStg'
+  | 'stagingComment'
   | 'flowAssessment'
+  | 'estimationPackage'
+  | 'flowEstimationSnapshot'
+  | 'estimationDecision'
+  | 'requestHistoryEvent'
   | 'aiTrace'
   | 'aiSpan'
   | 'aiDebugCapture'
@@ -113,6 +118,17 @@ export const DEMO_TABLE_CATALOG: DemoTableDefinition[] = [
     searchFields: ['issueKey', 'id', 'summary'],
   },
   {
+    key: 'stagingComment',
+    friendlyName: 'Staging comments',
+    tableName: 'StagingComment',
+    category: 'business_transactions',
+    categoryLabel: 'Business Transactions',
+    canView: true,
+    canEdit: false,
+    canDelete: true,
+    searchFields: ['id', 'requestId', 'body'],
+  },
+  {
     key: 'flowAssessment',
     friendlyName: 'Architect assessments',
     tableName: 'FlowAssessment',
@@ -129,6 +145,50 @@ export const DEMO_TABLE_CATALOG: DemoTableDefinition[] = [
       'risksConstraints',
     ],
     searchFields: ['id', 'requestId', 'flowId'],
+  },
+  {
+    key: 'estimationPackage',
+    friendlyName: 'Estimation packages',
+    tableName: 'EstimationPackage',
+    category: 'business_transactions',
+    categoryLabel: 'Business Transactions',
+    canView: true,
+    canEdit: false,
+    canDelete: true,
+    searchFields: ['id', 'requestId'],
+  },
+  {
+    key: 'flowEstimationSnapshot',
+    friendlyName: 'Estimation snapshots',
+    tableName: 'FlowEstimationSnapshot',
+    category: 'business_transactions',
+    categoryLabel: 'Business Transactions',
+    canView: true,
+    canEdit: false,
+    canDelete: true,
+    searchFields: ['id', 'flowId', 'requestId'],
+  },
+  {
+    key: 'estimationDecision',
+    friendlyName: 'Estimation decisions',
+    tableName: 'EstimationDecision',
+    category: 'business_transactions',
+    categoryLabel: 'Business Transactions',
+    canView: true,
+    canEdit: false,
+    canDelete: true,
+    searchFields: ['id', 'requestId'],
+  },
+  {
+    key: 'requestHistoryEvent',
+    friendlyName: 'Request history',
+    tableName: 'RequestHistoryEvent',
+    category: 'business_transactions',
+    categoryLabel: 'Business Transactions',
+    canView: true,
+    canEdit: false,
+    canDelete: true,
+    searchFields: ['id', 'requestId', 'eventType'],
   },
   {
     key: 'aiTrace',

@@ -235,7 +235,18 @@ export async function retrieveHistoricalEstimates(
       requestType: input.requestType,
       estimatedEffortHours: { not: null },
       assessment: { is: { status: 'FINALIZED' } },
-      request: { isEvaluation: false },
+      request: {
+        isEvaluation: false,
+        // Exclude withdrawn and in-revision packages from future suggestions.
+        status: {
+          notIn: [
+            'WITHDRAWN',
+            'REVISION_REQUESTED',
+            'REASSESSMENT_IN_PROGRESS',
+            'DRAFT',
+          ],
+        },
+      },
       ...(input.excludeIssueId ? { id: { not: input.excludeIssueId } } : {}),
       ...(input.excludeRequestIds?.length
         ? { requestId: { notIn: input.excludeRequestIds } }
@@ -249,6 +260,7 @@ export async function retrieveHistoricalEstimates(
         select: {
           id: true,
           status: true,
+          estimationVersion: true,
           finalizedAt: true,
           discoveryHours: true,
           developmentHours: true,
@@ -268,9 +280,12 @@ export async function retrieveHistoricalEstimates(
 
   const eligible: HistoricalJiraRecord[] = []
   const seenKeys = new Set<string>()
+  // At most one latest finalized estimate per historical flow.
+  const seenFlowIds = new Set<string>()
 
   for (const candidate of candidates) {
     if (seenKeys.has(candidate.issueKey)) continue
+    if (seenFlowIds.has(candidate.flowId)) continue
     const assessment = candidate.assessment
     if (!assessment || assessment.status !== 'FINALIZED') continue
     if (!assessment.finalizedAt) continue
@@ -303,6 +318,7 @@ export async function retrieveHistoricalEstimates(
     if (Math.abs(totalFromPhases - persistedTotal) > 0.01) continue
 
     seenKeys.add(candidate.issueKey)
+    seenFlowIds.add(candidate.flowId)
     eligible.push({
       id: candidate.id,
       issueKey: candidate.issueKey,

@@ -314,6 +314,9 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
           assessmentStatus: flow.assessmentStatus,
           jiraIssueKey: flow.jiraRecord?.issueKey ?? null,
           indicative,
+          estimationVersion: assessment?.estimationVersion ?? 0,
+          architectRevisionResponse:
+            assessment?.architectRevisionResponse ?? null,
           finalized: finalized
             ? {
                 totalHours: architectTotal,
@@ -323,10 +326,44 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
                 submissionIndicativeTotal: indicative?.averageTotal ?? null,
                 differenceFromHistorical: difference,
                 finalizedAt: assessment?.finalizedAt ?? null,
+                estimationVersion: assessment?.estimationVersion ?? null,
+                architectRevisionResponse:
+                  assessment?.architectRevisionResponse ?? null,
+                solutionApproach: assessment?.solutionApproach ?? null,
               }
             : null,
         }
       })
+
+      const [packages, history, decisions] = await Promise.all([
+        options.prisma.estimationPackage.findMany({
+          where: { requestId: item.id },
+          include: {
+            snapshots: { orderBy: { createdAt: 'asc' } },
+            finalizedBy: { select: { id: true, name: true } },
+            approvedBy: { select: { id: true, name: true } },
+          },
+          orderBy: { version: 'desc' },
+        }),
+        options.prisma.requestHistoryEvent.findMany({
+          where: { requestId: item.id },
+          include: {
+            actor: { select: { id: true, name: true, role: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        }),
+        options.prisma.estimationDecision.findMany({
+          where: { requestId: item.id },
+          include: {
+            actor: { select: { id: true, name: true, role: true } },
+          },
+          orderBy: { decidedAt: 'asc' },
+        }),
+      ])
+
+      const canDecide =
+        item.requesterId === request.user!.id &&
+        item.status === 'AWAITING_REQUESTER_APPROVAL'
 
       return {
         request: requestWithoutConversation,
@@ -334,6 +371,31 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
         intakeReadiness,
         estimationCategories: ESTIMATION_CATEGORIES,
         flowEstimations,
+        estimationPackages: packages,
+        estimationDecisions: decisions,
+        history,
+        approval: {
+          canApprove: canDecide,
+          canRequestRevision: canDecide,
+          canWithdraw:
+            item.requesterId === request.user!.id &&
+            [
+              'SUBMITTED',
+              'ASSESSMENT_IN_PROGRESS',
+              'PARTIALLY_ESTIMATED',
+              'AWAITING_REQUESTER_APPROVAL',
+              'REVISION_REQUESTED',
+              'REASSESSMENT_IN_PROGRESS',
+            ].includes(item.status),
+          currentEstimationVersion: item.currentEstimationVersion,
+          approvedEstimationVersion: item.approvedEstimationVersion,
+          approvedTotalHours: item.approvedTotalHours,
+          approvedAt: item.approvedAt,
+          latestRevisionReason: item.latestRevisionReason,
+          latestRevisionAt: item.latestRevisionAt,
+          withdrawnAt: item.withdrawnAt,
+          withdrawalReason: item.withdrawalReason,
+        },
         readOnly: item.status !== 'DRAFT',
         requestId: request.requestId,
       }
@@ -712,6 +774,9 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
           totalFieldCount: readiness.totalCount,
           intakeReady: readiness.intakeReady,
           totalEstimatedHours: item.totalEstimatedHours,
+          approvedTotalHours: item.approvedTotalHours,
+          approvedAt: item.approvedAt,
+          currentEstimationVersion: item.currentEstimationVersion,
           suggestedEffortHours: hasSuggested ? suggestedHours : null,
           projectName:
             typeof projectValues.projectName === 'string'
@@ -727,6 +792,8 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
           jiraIssueKeys: item.jiraRecords.map((j) => j.issueKey),
           updatedAt: item.updatedAt,
           submittedAt: item.submittedAt,
+          latestRevisionReason: item.latestRevisionReason,
+          latestRevisionAt: item.latestRevisionAt,
         }
       }
 
@@ -748,9 +815,18 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
       const partiallyEstimated = submitted.filter(
         (r) => r.status === 'PARTIALLY_ESTIMATED',
       )
-      const estimationComplete = submitted.filter(
-        (r) => r.status === 'ESTIMATION_COMPLETE',
+      const awaitingRequesterApproval = submitted.filter(
+        (r) => r.status === 'AWAITING_REQUESTER_APPROVAL',
       )
+      const revisionRequested = submitted.filter(
+        (r) =>
+          r.status === 'REVISION_REQUESTED' ||
+          r.status === 'REASSESSMENT_IN_PROGRESS',
+      )
+      const readyForDeliveryPlanning = submitted.filter(
+        (r) => r.status === 'READY_FOR_DELIVERY_PLANNING',
+      )
+      const withdrawn = submitted.filter((r) => r.status === 'WITHDRAWN')
 
       return {
         summary: {
@@ -762,7 +838,11 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
           needsAssessmentCount: needsAssessment.length,
           inProgressAssessmentCount: inProgressAssessment.length,
           partiallyEstimatedCount: partiallyEstimated.length,
-          estimationCompleteCount: estimationComplete.length,
+          awaitingRequesterApprovalCount: awaitingRequesterApproval.length,
+          revisionRequestedCount: revisionRequested.length,
+          readyForDeliveryPlanningCount: readyForDeliveryPlanning.length,
+          withdrawnCount: withdrawn.length,
+          estimationCompleteCount: awaitingRequesterApproval.length,
           averageCompleteness:
             drafts.length === 0
               ? 0
@@ -783,16 +863,24 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
             ...needsAssessment,
             ...inProgressAssessment,
           ].slice(0, 8),
-          recentlyApproved: estimationComplete.slice(0, 8),
+          awaitingYourApproval: awaitingRequesterApproval.slice(0, 8),
+          revisionRequested: revisionRequested.slice(0, 8),
+          readyForDeliveryPlanning: readyForDeliveryPlanning.slice(0, 8),
+          recentlyApproved: readyForDeliveryPlanning.slice(0, 8),
           needsAssessment: needsAssessment.slice(0, 8),
-          assessmentsInProgress: inProgressAssessment.slice(0, 8),
+          assessmentsInProgress: [
+            ...inProgressAssessment,
+            ...revisionRequested,
+          ].slice(0, 8),
           // Backward-compatible alias used by existing dashboard UI.
           recentDrafts: drafts.slice(0, 10),
           roleView: perms.canAssessRequests
             ? 'architect'
             : perms.canCreateDraft
               ? 'requester'
-              : 'delivery',
+              : perms.canPlanDelivery
+                ? 'delivery'
+                : 'delivery',
         },
         requestId: request.requestId,
       }

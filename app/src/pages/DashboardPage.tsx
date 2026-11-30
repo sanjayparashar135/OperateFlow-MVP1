@@ -10,6 +10,7 @@ import { useAuth } from '../context/AuthContext'
 import { apiRequest, ApiError } from '../lib/api'
 import { getHomePath } from '../lib/home-path'
 import {
+  formatDateTime,
   formatGoLiveDisplay,
   formatHoursLabel,
 } from '../lib/format'
@@ -31,6 +32,8 @@ interface DashboardRequestCard {
   intakeReady?: boolean
   totalEstimatedHours?: number | null
   suggestedEffortHours?: number | null
+  approvedTotalHours?: number | null
+  approvedAt?: string | null
   projectName?: string | null
   expectedGoLiveDate?: string | null
   platforms?: string[]
@@ -50,16 +53,36 @@ interface Summary {
   needsAssessmentCount?: number
   inProgressAssessmentCount?: number
   partiallyEstimatedCount: number
+  awaitingRequesterApprovalCount?: number
+  revisionRequestedCount?: number
+  readyForDeliveryPlanningCount?: number
   estimationCompleteCount: number
   totalEstimatedHours: number
   roleView: string
   awaitingRequesterInput?: DashboardRequestCard[]
   notStartedDrafts?: DashboardRequestCard[]
   undergoingAssessment?: DashboardRequestCard[]
+  awaitingYourApproval?: DashboardRequestCard[]
+  revisionRequested?: DashboardRequestCard[]
+  readyForDeliveryPlanning?: DashboardRequestCard[]
   recentlyApproved?: DashboardRequestCard[]
   needsAssessment?: DashboardRequestCard[]
   assessmentsInProgress?: DashboardRequestCard[]
   recentRequests: DashboardRequestCard[]
+}
+
+function effortLabelFor(item: DashboardRequestCard): string | null {
+  const hours =
+    item.approvedTotalHours ?? item.totalEstimatedHours ?? null
+  if (hours == null) {
+    return item.suggestedEffortHours != null
+      ? `Suggested ${formatHoursLabel(item.suggestedEffortHours)}`
+      : null
+  }
+  if (item.status === 'READY_FOR_DELIVERY_PLANNING') {
+    return `Approved ${formatHoursLabel(hours)}`
+  }
+  return `Estimate ${formatHoursLabel(hours)}`
 }
 
 function nextStepFor(item: DashboardRequestCard, role: string): string {
@@ -79,10 +102,27 @@ function nextStepFor(item: DashboardRequestCard, role: string): string {
   if (item.status === 'PARTIALLY_ESTIMATED') {
     return role === 'architect'
       ? 'Finish remaining estimates'
-      : 'Partial effort approved'
+      : 'Partial architect estimate'
   }
-  if (item.status === 'ESTIMATION_COMPLETE') {
-    return 'Effort approved'
+  if (
+    item.status === 'AWAITING_REQUESTER_APPROVAL' ||
+    item.status === 'ESTIMATION_COMPLETE'
+  ) {
+    return role === 'requester' ? 'Review estimate' : 'Awaiting requester approval'
+  }
+  if (item.status === 'REVISION_REQUESTED') {
+    return role === 'architect' ? 'Address revision feedback' : 'Revision requested'
+  }
+  if (item.status === 'REASSESSMENT_IN_PROGRESS') {
+    return role === 'architect' ? 'Continue reassessment' : 'Reassessment in progress'
+  }
+  if (item.status === 'READY_FOR_DELIVERY_PLANNING') {
+    return role === 'delivery'
+      ? 'Plan delivery'
+      : 'Ready for delivery planning'
+  }
+  if (item.status === 'WITHDRAWN') {
+    return 'Withdrawn'
   }
   return projectStatusLabel(item.status)
 }
@@ -93,12 +133,14 @@ function RequestRow({
   primaryHref,
   primaryLabel,
   showStatusBadge = true,
+  showApprovalDate = false,
 }: {
   item: DashboardRequestCard
   role: string
   primaryHref: string
   primaryLabel: string
   showStatusBadge?: boolean
+  showApprovalDate?: boolean
 }) {
   const tech =
     item.platforms
@@ -119,6 +161,7 @@ function RequestRow({
   const showStep = showStatusBadge
     ? step.toLowerCase() !== statusLabel.toLowerCase()
     : true
+  const effort = effortLabelFor(item)
 
   return (
     <li className="flex flex-wrap items-start justify-between gap-3 border-b border-of-border/70 py-2.5 last:border-b-0 last:pb-0 first:pt-0">
@@ -136,11 +179,10 @@ function RequestRow({
           {item.expectedGoLiveDate
             ? `${showStep ? ' · ' : ''}Go-live ${formatGoLiveDisplay(item.expectedGoLiveDate)}`
             : ''}
-          {item.totalEstimatedHours != null
-            ? ` · Approved ${formatHoursLabel(item.totalEstimatedHours)}`
-            : item.suggestedEffortHours != null
-              ? ` · Suggested ${formatHoursLabel(item.suggestedEffortHours)}`
-              : ''}
+          {effort ? `${showStep || item.expectedGoLiveDate ? ' · ' : ''}${effort}` : ''}
+          {showApprovalDate && item.approvedAt
+            ? ` · Approved ${formatDateTime(item.approvedAt)}`
+            : ''}
         </p>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -167,6 +209,7 @@ function WorkspaceSection({
   hrefFor,
   labelFor,
   showStatusBadge = true,
+  showApprovalDate = false,
   children,
 }: {
   title: string
@@ -177,6 +220,7 @@ function WorkspaceSection({
   hrefFor: (item: DashboardRequestCard) => string
   labelFor: (item: DashboardRequestCard) => string
   showStatusBadge?: boolean
+  showApprovalDate?: boolean
   children?: ReactNode
 }) {
   const displayCount = count ?? items.length
@@ -194,6 +238,7 @@ function WorkspaceSection({
               primaryHref={hrefFor(item)}
               primaryLabel={labelFor(item)}
               showStatusBadge={showStatusBadge}
+              showApprovalDate={showApprovalDate}
             />
           ))}
         </ul>
@@ -240,6 +285,10 @@ export function DashboardPage() {
 
   const isRequester = Boolean(permissions?.canCreateDraft)
   const isArchitect = Boolean(permissions?.canAssessRequests)
+  const isDelivery =
+    !isRequester &&
+    !isArchitect &&
+    Boolean(permissions?.canPlanDelivery || permissions?.canReadSubmitted)
   const role = isArchitect
     ? 'architect'
     : isRequester
@@ -249,6 +298,15 @@ export function DashboardPage() {
   const draftItems = summary?.awaitingRequesterInput ?? []
   const notStartedItems = summary?.notStartedDrafts ?? []
   const draftCount = draftItems.length + notStartedItems.length
+  const awaitingApprovalItems = summary?.awaitingYourApproval ?? []
+  const revisionItems = summary?.revisionRequested ?? []
+  const readyForDeliveryItems =
+    summary?.readyForDeliveryPlanning ?? summary?.recentlyApproved ?? []
+  const architectInProgress = (summary?.assessmentsInProgress ?? []).filter(
+    (item) =>
+      item.status !== 'REVISION_REQUESTED' &&
+      item.status !== 'REASSESSMENT_IN_PROGRESS',
+  )
 
   return (
     <div className="of-page space-y-5">
@@ -256,10 +314,10 @@ export function DashboardPage() {
         <PageHeader
           description={
             isRequester
-              ? 'Continue intake, track assessment, and review approved effort.'
+              ? 'Continue intake, track assessment, and approve finalized estimates.'
               : isArchitect
-                ? 'Prioritize assessments and review recently approved estimates.'
-                : 'Review submitted integration requests and delivery readiness.'
+                ? 'Prioritize assessments, revisions, and estimate finalization.'
+                : 'Review requests ready for delivery planning.'
           }
         />
         {isRequester ? (
@@ -340,6 +398,15 @@ export function DashboardPage() {
             ) : null}
           </Panel>
 
+          <WorkspaceSection
+            title="Awaiting Your Approval"
+            items={awaitingApprovalItems}
+            emptyTitle="No estimates awaiting your approval"
+            role={role}
+            hrefFor={(item) => `/requests/${item.id}`}
+            labelFor={() => 'Review Estimate'}
+          />
+
           <div className="grid items-start gap-5 xl:grid-cols-2">
             <WorkspaceSection
               title="Pending Assessment"
@@ -350,8 +417,8 @@ export function DashboardPage() {
               labelFor={() => 'View'}
             />
             <WorkspaceSection
-              title="Recently Approved"
-              items={summary?.recentlyApproved ?? []}
+              title="Ready for Delivery Planning"
+              items={readyForDeliveryItems}
               emptyTitle="No approved estimates yet"
               role={role}
               hrefFor={(item) => `/requests/${item.id}`}
@@ -375,7 +442,7 @@ export function DashboardPage() {
             />
             <WorkspaceSection
               title="Assessments in Progress"
-              items={summary?.assessmentsInProgress ?? []}
+              items={architectInProgress}
               emptyTitle="No assessments in progress"
               role={role}
               hrefFor={(item) => `/architect/${item.id}`}
@@ -384,9 +451,17 @@ export function DashboardPage() {
             />
           </div>
           <WorkspaceSection
-            title="Recently Approved"
-            items={summary?.recentlyApproved ?? []}
-            emptyTitle="No recent approvals"
+            title="Revision Requested"
+            items={revisionItems}
+            emptyTitle="No revision requests"
+            role={role}
+            hrefFor={(item) => `/architect/${item.id}`}
+            labelFor={() => 'Revise'}
+          />
+          <WorkspaceSection
+            title="Ready for Delivery Planning"
+            items={readyForDeliveryItems}
+            emptyTitle="No recent requester approvals"
             role={role}
             hrefFor={(item) => `/architect/${item.id}`}
             labelFor={() => 'Open'}
@@ -394,20 +469,21 @@ export function DashboardPage() {
         </div>
       ) : null}
 
-      {!isRequester && !isArchitect ? (
+      {isDelivery ? (
         <div className="grid items-start gap-5 xl:grid-cols-2">
+          <WorkspaceSection
+            title="Ready for Delivery Planning"
+            items={readyForDeliveryItems}
+            emptyTitle="No requests ready for delivery planning"
+            role={role}
+            hrefFor={(item) => `/requests/${item.id}`}
+            labelFor={() => 'View'}
+            showApprovalDate
+          />
           <WorkspaceSection
             title="Pending Assessment"
             items={summary?.undergoingAssessment ?? []}
             emptyTitle="Nothing pending assessment"
-            role={role}
-            hrefFor={(item) => `/requests/${item.id}`}
-            labelFor={() => 'View'}
-          />
-          <WorkspaceSection
-            title="Recently Approved"
-            items={summary?.recentlyApproved ?? []}
-            emptyTitle="No approved estimates yet"
             role={role}
             hrefFor={(item) => `/requests/${item.id}`}
             labelFor={() => 'View'}
@@ -422,9 +498,9 @@ export function DashboardPage() {
       {summary &&
       isRequester === false &&
       isArchitect === false &&
-      (summary.recentRequests?.length ?? 0) === 0 &&
+      readyForDeliveryItems.length === 0 &&
       (summary.undergoingAssessment?.length ?? 0) === 0 &&
-      (summary.recentlyApproved?.length ?? 0) === 0 ? (
+      (summary.recentRequests?.length ?? 0) === 0 ? (
         <EmptyState
           icon={Inbox}
           title="No requests yet"

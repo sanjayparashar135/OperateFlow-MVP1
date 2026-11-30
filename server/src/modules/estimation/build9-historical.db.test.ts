@@ -65,7 +65,7 @@ describe('Build 9 historical estimation (isolated fixtures)', () => {
     const request = await prisma.intakeRequest.create({
       data: {
         publicId: `OF-REQ-B9H${stamp}`,
-        status: 'ESTIMATION_COMPLETE',
+        status: 'AWAITING_REQUESTER_APPROVAL',
         templateId,
         templateVersion,
         requesterId,
@@ -119,6 +119,7 @@ describe('Build 9 historical estimation (isolated fixtures)', () => {
         flowId: flow.id,
         architectId,
         status: 'FINALIZED',
+        estimationVersion: 1,
         solutionApproach: 'Isolated fixture solution approach.',
         assessmentNotes: 'Fixture notes',
         assumptions: 'Fixture assumptions',

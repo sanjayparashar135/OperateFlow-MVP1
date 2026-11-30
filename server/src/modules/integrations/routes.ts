@@ -40,6 +40,12 @@ export const integrationRoutes: FastifyPluginAsync<
             },
             orderBy: { createdAt: 'asc' },
           },
+          comments: {
+            orderBy: { createdAt: 'asc' },
+            include: {
+              author: { select: { id: true, name: true, email: true } },
+            },
+          },
         },
       })
 
@@ -102,6 +108,12 @@ export const integrationRoutes: FastifyPluginAsync<
             },
           },
           assessment: true,
+          comments: {
+            orderBy: { createdAt: 'asc' },
+            include: {
+              author: { select: { id: true, name: true, email: true } },
+            },
+          },
         },
       })
 

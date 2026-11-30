@@ -88,6 +88,8 @@ export interface Permissions {
   canSubmitOwnRequest: boolean
   canReadSubmitted: boolean
   canAssessRequests: boolean
+  canDecideOwnEstimate: boolean
+  canPlanDelivery: boolean
   canManageUsers: boolean
   canConfigureTemplates: boolean
   canAccessObservability: boolean

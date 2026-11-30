@@ -195,7 +195,17 @@ export function RequestsPage() {
             <option value="SUBMITTED">Submitted</option>
             <option value="ASSESSMENT_IN_PROGRESS">Assessment in Progress</option>
             <option value="PARTIALLY_ESTIMATED">Partially Estimated</option>
-            <option value="ESTIMATION_COMPLETE">Estimation Complete</option>
+            <option value="AWAITING_REQUESTER_APPROVAL">
+              Awaiting Requester Approval
+            </option>
+            <option value="REVISION_REQUESTED">Revision Requested</option>
+            <option value="REASSESSMENT_IN_PROGRESS">
+              Reassessment in Progress
+            </option>
+            <option value="READY_FOR_DELIVERY_PLANNING">
+              Ready for Delivery Planning
+            </option>
+            <option value="WITHDRAWN">Withdrawn</option>
           </TextSelect>
           <TextSelect
             value={sortKey}
@@ -280,7 +290,9 @@ export function RequestsPage() {
                     .join(', ')
                   const effort =
                     item.totalEstimatedHours != null
-                      ? `Approved ${formatHoursLabel(item.totalEstimatedHours)}`
+                      ? item.status === 'READY_FOR_DELIVERY_PLANNING'
+                        ? `Approved ${formatHoursLabel(item.totalEstimatedHours)}`
+                        : `Estimate ${formatHoursLabel(item.totalEstimatedHours)}`
                       : suggestedHours(item) != null
                         ? `Suggested ${formatHoursLabel(suggestedHours(item))}`
                         : '—'

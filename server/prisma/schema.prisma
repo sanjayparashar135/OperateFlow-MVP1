@@ -62,7 +62,11 @@ enum IntakeRequestStatus {
   SUBMITTED
   ASSESSMENT_IN_PROGRESS
   PARTIALLY_ESTIMATED
-  ESTIMATION_COMPLETE
+  AWAITING_REQUESTER_APPROVAL
+  REVISION_REQUESTED
+  REASSESSMENT_IN_PROGRESS
+  READY_FOR_DELIVERY_PLANNING
+  WITHDRAWN
 }
 
 enum FlowAssessmentStatus {
@@ -74,6 +78,32 @@ enum FlowAssessmentStatus {
 enum AssessmentRecordStatus {
   DRAFT
   FINALIZED
+}
+
+enum EstimationPackageStatus {
+  AWAITING_APPROVAL
+  APPROVED
+  REVISION_REQUESTED
+  SUPERSEDED
+}
+
+enum EstimationDecisionType {
+  APPROVE
+  REQUEST_REVISION
+  WITHDRAW
+}
+
+enum RequestHistoryEventType {
+  REQUEST_SUBMITTED
+  ASSESSMENT_STARTED
+  ASSESSMENT_FINALIZED
+  ESTIMATE_SUBMITTED_FOR_APPROVAL
+  REQUESTER_APPROVED_ESTIMATE
+  REQUESTER_REQUESTED_REVISION
+  ARCHITECT_REASSESSMENT_STARTED
+  REVISED_ESTIMATE_FINALIZED
+  REQUESTER_WITHDREW_REQUEST
+  STAGING_RECORDS_CLOSED
 }
 
 model User {
@@ -90,6 +120,12 @@ model User {
   intakeRequests         IntakeRequest[]
   aiTraces               AiTrace[]
   flowAssessments        FlowAssessment[]
+  finalizedSnapshots     FlowEstimationSnapshot[] @relation("SnapshotFinalizedBy")
+  estimationPackagesFinalized EstimationPackage[] @relation("PackageFinalizedBy")
+  estimationPackagesApproved  EstimationPackage[] @relation("PackageApprovedBy")
+  estimationDecisions    EstimationDecision[]
+  requestHistoryEvents   RequestHistoryEvent[]
+  stagingComments        StagingComment[]
   createdPromptVersions  AiPromptVersion[]      @relation("PromptCreatedBy")
   publishedPromptVersions AiPromptVersion[]     @relation("PromptPublishedBy")
   createdConfigVersions  AiModelConfigVersion[] @relation("ConfigCreatedBy")
@@ -169,6 +205,15 @@ model IntakeRequest {
   submittedAt           DateTime?
   totalEstimatedHours   Float?
   estimationCategoryTotals Json?
+  /// Current project-level estimation package version awaiting or under decision.
+  currentEstimationVersion Int?
+  approvedEstimationVersion Int?
+  approvedTotalHours    Float?
+  approvedAt            DateTime?
+  withdrawnAt           DateTime?
+  withdrawalReason      String?             @db.Text
+  latestRevisionReason  String?             @db.Text
+  latestRevisionAt      DateTime?
   createdAt             DateTime            @default(now())
   updatedAt             DateTime            @updatedAt
   template              IntakeTemplate      @relation(fields: [templateId], references: [id])
@@ -179,11 +224,16 @@ model IntakeRequest {
   serviceNowRecord      ServiceNowStg?
   jiraRecords           JiraStg[]
   assessments           FlowAssessment[]
+  estimationPackages    EstimationPackage[]
+  estimationDecisions   EstimationDecision[]
+  historyEvents         RequestHistoryEvent[]
+  stagingComments       StagingComment[]
 
   @@index([requesterId, status])
   @@index([status, updatedAt])
   @@index([status, submittedAt])
   @@index([isEvaluation, status])
+  @@index([approvedAt])
 }
 
 model IntakeFlow {
@@ -226,6 +276,7 @@ model ServiceNowStg {
   updatedAt           DateTime   @updatedAt
   request             IntakeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
   jiraIssues          JiraStg[]
+  comments            StagingComment[]
 
   @@map("SERVICENOW_STG_TBL")
   @@index([status, createdAt])
@@ -254,6 +305,7 @@ model JiraStg {
   flow                   IntakeFlow          @relation(fields: [flowId], references: [id], onDelete: Cascade)
   serviceNow             ServiceNowStg       @relation(fields: [serviceNowId], references: [id], onDelete: Cascade)
   assessment             FlowAssessment?     @relation(fields: [assessmentId], references: [id], onDelete: SetNull)
+  comments               StagingComment[]
 
   @@map("JIRA_STG_TBL")
   @@index([requestId, createdAt])
@@ -262,12 +314,33 @@ model JiraStg {
   @@index([status, updatedAt])
 }
 
+/// Append-only staging comment/history suitable for future real integrations.
+model StagingComment {
+  id           String        @id @default(cuid())
+  requestId    String
+  serviceNowId String?
+  jiraId       String?
+  body         String        @db.Text
+  authorId     String?
+  createdAt    DateTime      @default(now())
+  request      IntakeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  serviceNow   ServiceNowStg? @relation(fields: [serviceNowId], references: [id], onDelete: Cascade)
+  jira         JiraStg?      @relation(fields: [jiraId], references: [id], onDelete: Cascade)
+  author       User?         @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([requestId, createdAt])
+  @@index([serviceNowId, createdAt])
+  @@index([jiraId, createdAt])
+}
+
 model FlowAssessment {
   id                            String                 @id @default(cuid())
   requestId                     String
   flowId                        String                 @unique
   architectId                   String
   status                        AssessmentRecordStatus @default(DRAFT)
+  /// Increments on each architect finalization for this flow.
+  estimationVersion             Int                    @default(0)
   solutionApproach              String                 @default("") @db.Text
   assessmentNotes               String                 @default("") @db.Text
   assumptions                   String                 @default("") @db.Text
@@ -302,6 +375,8 @@ model FlowAssessment {
   /// Frozen copy of the submission-time indicative snapshot for comparison.
   submissionIndicativeSnapshot  Json?
   estimationAdjustmentReason    String?                @db.Text
+  /// Required on reassessment finalize — how requester feedback was addressed.
+  architectRevisionResponse     String?                @db.Text
   /// RequestAssessmentAgent generation lifecycle.
   aiGenerationStatus            String                 @default("NOT_GENERATED")
   aiGenerationStartedAt         DateTime?
@@ -316,11 +391,117 @@ model FlowAssessment {
   flow                          IntakeFlow             @relation(fields: [flowId], references: [id], onDelete: Cascade)
   architect                     User                   @relation(fields: [architectId], references: [id])
   jiraRecord                    JiraStg?
+  estimationSnapshots           FlowEstimationSnapshot[]
 
   @@index([requestId, status])
   @@index([architectId, updatedAt])
   @@index([status, updatedAt])
   @@index([aiGenerationStatus])
+}
+
+/// Project-level estimation package presented for requester approval.
+model EstimationPackage {
+  id              String                   @id @default(cuid())
+  requestId       String
+  version         Int
+  status          EstimationPackageStatus  @default(AWAITING_APPROVAL)
+  totalHours      Float
+  categoryTotals  Json?
+  revisionReason  String?                  @db.Text
+  finalizedById   String?
+  finalizedAt     DateTime?
+  approvedById    String?
+  approvedAt      DateTime?
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+  request         IntakeRequest            @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  finalizedBy     User?                    @relation("PackageFinalizedBy", fields: [finalizedById], references: [id], onDelete: SetNull)
+  approvedBy      User?                    @relation("PackageApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  snapshots       FlowEstimationSnapshot[]
+  decisions       EstimationDecision[]
+
+  @@unique([requestId, version])
+  @@index([requestId, status])
+  @@index([status, createdAt])
+}
+
+/// Immutable finalized flow estimate snapshot belonging to a package version.
+model FlowEstimationSnapshot {
+  id                           String            @id @default(cuid())
+  packageId                    String
+  requestId                    String
+  flowId                       String
+  assessmentId                 String
+  flowVersion                  Int
+  solutionApproach             String            @db.Text
+  assessmentNotes              String            @db.Text
+  assumptions                  String            @db.Text
+  dependencies                 String            @db.Text
+  risksConstraints             String            @db.Text
+  discoveryHours               Float
+  developmentHours             Float
+  sitHours                     Float
+  uatHours                     Float
+  productionHours              Float
+  totalHours                   Float
+  historicalBaselineSnapshot   Json?
+  submissionIndicativeSnapshot Json?
+  estimationAdjustmentReason   String?           @db.Text
+  architectRevisionResponse    String?           @db.Text
+  finalizedById                String
+  finalizedAt                  DateTime
+  createdAt                    DateTime          @default(now())
+  package                      EstimationPackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  assessment                   FlowAssessment    @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  finalizedBy                  User              @relation("SnapshotFinalizedBy", fields: [finalizedById], references: [id])
+
+  @@unique([flowId, flowVersion])
+  @@index([packageId])
+  @@index([requestId, flowId])
+  @@index([assessmentId])
+}
+
+model EstimationDecision {
+  id                 String                 @id @default(cuid())
+  requestId          String
+  packageId          String?
+  decision           EstimationDecisionType
+  reason             String?                @db.Text
+  estimationVersion  Int?
+  totalHours         Float?
+  previousStatus     String
+  newStatus          String
+  actorId            String
+  decidedAt          DateTime               @default(now())
+  request            IntakeRequest          @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  package            EstimationPackage?     @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  actor              User                   @relation(fields: [actorId], references: [id])
+
+  @@index([requestId, decidedAt])
+  @@index([packageId, decidedAt])
+  @@index([actorId, decidedAt])
+}
+
+model RequestHistoryEvent {
+  id                String                 @id @default(cuid())
+  requestId         String
+  flowId            String?
+  eventType         RequestHistoryEventType
+  actorId           String?
+  actorRole         String?
+  previousStatus    String?
+  newStatus         String?
+  estimationVersion Int?
+  effortHours       Float?
+  detail            String?                @db.Text
+  payload           Json?
+  createdAt         DateTime               @default(now())
+  request           IntakeRequest          @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  actor             User?                  @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([requestId, createdAt])
+  @@index([eventType, createdAt])
+  @@index([flowId, createdAt])
 }
 
 model LoginRateLimit {

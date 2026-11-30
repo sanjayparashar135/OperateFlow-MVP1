@@ -2,8 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Badge } from '../components/ui/Badge'
+import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { Panel, PanelHeader } from '../components/ui/Panel'
-import { PrimaryButton, SecondaryButton } from '../components/ui/Field'
+import {
+  DangerButton,
+  PrimaryButton,
+  SecondaryButton,
+  TextTextarea,
+} from '../components/ui/Field'
 import { Tabs, TabPanel } from '../components/ui/Tabs'
 import { IntegrationRecordDrawer } from '../components/integrations/IntegrationRecordDrawer'
 import { IntakeConversationViewer } from '../components/intake/IntakeConversationViewer'
@@ -72,6 +78,9 @@ interface FlowEstimationFinalized {
   submissionIndicativeTotal: number | null
   differenceFromHistorical: number | null
   finalizedAt: string | null
+  estimationVersion?: number | null
+  architectRevisionResponse?: string | null
+  solutionApproach?: string | null
 }
 
 interface FlowEstimation {
@@ -83,7 +92,47 @@ interface FlowEstimation {
   assessmentStatus: string
   jiraIssueKey: string | null
   indicative: FlowEstimationIndicative | null
+  estimationVersion?: number
+  architectRevisionResponse?: string | null
   finalized: FlowEstimationFinalized | null
+}
+
+interface EstimationPackageSummary {
+  id: string
+  version: number
+  status: string
+  totalHours: number
+  revisionReason?: string | null
+  finalizedAt?: string | null
+  approvedAt?: string | null
+  finalizedBy?: { name?: string | null } | null
+  approvedBy?: { name?: string | null } | null
+  createdAt?: string
+}
+
+interface RequestApproval {
+  canApprove: boolean
+  canRequestRevision: boolean
+  canWithdraw: boolean
+  currentEstimationVersion: number | null
+  approvedEstimationVersion: number | null
+  approvedTotalHours: number | null
+  approvedAt: string | null
+  latestRevisionReason: string | null
+  latestRevisionAt: string | null
+  withdrawnAt: string | null
+  withdrawalReason: string | null
+}
+
+interface RequestHistoryEvent {
+  id: string
+  eventType: string
+  detail?: string | null
+  effortHours?: number | null
+  estimationVersion?: number | null
+  createdAt: string
+  actor?: { name?: string | null } | null
+  actorRole?: string | null
 }
 
 interface RequestDetail {
@@ -96,6 +145,14 @@ interface RequestDetail {
     submittedAt?: string | null
     totalEstimatedHours?: number | null
     estimationCategoryTotals?: Record<string, number> | null
+    currentEstimationVersion?: number | null
+    approvedEstimationVersion?: number | null
+    approvedTotalHours?: number | null
+    approvedAt?: string | null
+    latestRevisionReason?: string | null
+    latestRevisionAt?: string | null
+    withdrawnAt?: string | null
+    withdrawalReason?: string | null
     flows: Array<{
       id: string
       flowKey: string
@@ -122,6 +179,7 @@ interface RequestDetail {
         productionHours?: number | null
         createdAt?: string | null
         finalizedAt?: string | null
+        architectRevisionResponse?: string | null
       } | null
     }>
     template: { fields: TemplateField[]; version: number }
@@ -146,14 +204,19 @@ interface RequestDetail {
   readOnly: boolean
   estimationCategories?: Array<{ key: string; label: string }>
   flowEstimations?: FlowEstimation[]
+  estimationPackages?: EstimationPackageSummary[]
+  history?: RequestHistoryEvent[]
+  approval?: RequestApproval
 }
 
 type DetailTab = 'overview' | 'estimation' | 'activity'
+type DecisionDialog = 'approve' | 'revision' | 'withdraw' | null
 
 const LIFECYCLE_STEPS = [
   { id: 'submitted', label: 'Submitted' },
   { id: 'assessment', label: 'Assessment' },
-  { id: 'estimation', label: 'Estimation complete' },
+  { id: 'approval', label: 'Requester approval' },
+  { id: 'delivery', label: 'Delivery planning' },
 ] as const
 
 function lifecycleActiveIndex(status: string): number {
@@ -162,11 +225,31 @@ function lifecycleActiveIndex(status: string): number {
       return 0
     case 'ASSESSMENT_IN_PROGRESS':
     case 'PARTIALLY_ESTIMATED':
+    case 'REVISION_REQUESTED':
+    case 'REASSESSMENT_IN_PROGRESS':
       return 1
+    case 'AWAITING_REQUESTER_APPROVAL':
     case 'ESTIMATION_COMPLETE':
       return 2
+    case 'READY_FOR_DELIVERY_PLANNING':
+      return 3
     default:
       return -1
+  }
+}
+
+function packageStatusLabel(status: string): string {
+  switch (status) {
+    case 'AWAITING_APPROVAL':
+      return 'Awaiting approval'
+    case 'APPROVED':
+      return 'Approved'
+    case 'REVISION_REQUESTED':
+      return 'Revision requested'
+    case 'SUPERSEDED':
+      return 'Superseded'
+    default:
+      return status
   }
 }
 
@@ -210,11 +293,13 @@ function FlowEstimationPanel({
   showFlowHeading,
   categories,
   solutionApproach,
+  requesterApproved,
 }: {
   estimation: FlowEstimation
   showFlowHeading: boolean
   categories: Array<{ key: string; label: string }>
   solutionApproach: string | null
+  requesterApproved: boolean
 }) {
   const { finalized, indicative } = estimation
   const references = indicative?.references ?? []
@@ -227,6 +312,10 @@ function FlowEstimationPanel({
     estimation.platform,
     estimation.requestType,
   )
+  const revisionResponse =
+    finalized?.architectRevisionResponse?.trim() ||
+    estimation.architectRevisionResponse?.trim() ||
+    null
 
   const heading = showFlowHeading ? (
     <PanelHeader title={`${estimation.flowKey} · ${estimation.name}`} />
@@ -247,11 +336,14 @@ function FlowEstimationPanel({
   ) : null
 
   if (finalized) {
-    const approved = finalized.totalHours
+    const architectHours = finalized.totalHours
     const adjustment =
-      approved != null && suggested != null
-        ? Number((approved - suggested).toFixed(1))
+      architectHours != null && suggested != null
+        ? Number((architectHours - suggested).toFixed(1))
         : null
+    const estimateLabel = requesterApproved
+      ? 'Approved Effort'
+      : 'Finalized Estimate'
 
     return (
       <Panel>
@@ -259,8 +351,8 @@ function FlowEstimationPanel({
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-of-border pb-4">
           <div className="grid flex-1 gap-4 sm:grid-cols-3">
             <SummaryMetric
-              label="Approved Effort"
-              value={formatHoursLabel(approved)}
+              label={estimateLabel}
+              value={formatHoursLabel(architectHours)}
               emphasize
             />
             <SummaryMetric
@@ -279,7 +371,9 @@ function FlowEstimationPanel({
             />
           </div>
           <p className="text-sm text-of-ink-muted">
-            Reviewed and approved by the Solution Architect.
+            {requesterApproved
+              ? 'Architect estimate approved by the requester.'
+              : 'Finalized by the Solution Architect. Awaiting requester approval.'}
           </p>
         </div>
 
@@ -298,7 +392,7 @@ function FlowEstimationPanel({
                         scope="col"
                         className="px-3 py-2 text-right font-medium whitespace-nowrap"
                       >
-                        Approved hours
+                        Hours
                       </th>
                     </tr>
                   </thead>
@@ -322,7 +416,7 @@ function FlowEstimationPanel({
                     <tr className="border-t border-of-border bg-of-canvas/60">
                       <td className="px-3 py-2.5 font-semibold">Total</td>
                       <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
-                        {formatHours(approved)}
+                        {formatHours(architectHours)}
                       </td>
                     </tr>
                   </tbody>
@@ -337,6 +431,14 @@ function FlowEstimationPanel({
                 <SectionHeading title="Adjustment justification" />
                 <p className="whitespace-pre-wrap rounded-lg border border-of-border bg-of-canvas/60 p-3 text-sm leading-relaxed text-of-ink">
                   {finalized.adjustmentReason}
+                </p>
+              </div>
+            ) : null}
+            {revisionResponse ? (
+              <div>
+                <SectionHeading title="Architect response to revision" />
+                <p className="whitespace-pre-wrap rounded-lg border border-of-border bg-of-canvas/60 p-3 text-sm leading-relaxed text-of-ink">
+                  {revisionResponse}
                 </p>
               </div>
             ) : null}
@@ -467,6 +569,12 @@ export function RequestDetailPage() {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<DetailTab>('overview')
   const [conversationOpen, setConversationOpen] = useState(false)
+  const [decisionDialog, setDecisionDialog] = useState<DecisionDialog>(null)
+  const [decisionBusy, setDecisionBusy] = useState(false)
+  const [decisionError, setDecisionError] = useState<string | null>(null)
+  const [revisionReason, setRevisionReason] = useState('')
+  const [withdrawReason, setWithdrawReason] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(false)
   const drawer = useIntegrationDrawer()
 
   const load = useCallback(async () => {
@@ -482,6 +590,18 @@ export function RequestDetailPage() {
       setError(err instanceof ApiError ? err.message : 'Failed to load'),
     )
   }, [load])
+
+  function resetDecisionDialog() {
+    setDecisionDialog(null)
+    setDecisionError(null)
+    setRevisionReason('')
+    setWithdrawReason('')
+  }
+
+  function closeDecisionDialog() {
+    if (decisionBusy) return
+    resetDecisionDialog()
+  }
 
   async function handleSubmit() {
     if (!requestId || submitting) return
@@ -500,6 +620,84 @@ export function RequestDetailPage() {
       )
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  async function handleApproveEstimate(estimationVersion: number) {
+    if (!requestId || decisionBusy) return
+    setDecisionBusy(true)
+    setDecisionError(null)
+    try {
+      await apiRequest(`/api/v1/requests/${requestId}/estimate/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ confirm: true, estimationVersion }),
+      })
+      resetDecisionDialog()
+      setActiveTab('estimation')
+      await load()
+    } catch (err) {
+      setDecisionError(
+        err instanceof ApiError ? err.message : 'Approval failed',
+      )
+    } finally {
+      setDecisionBusy(false)
+    }
+  }
+
+  async function handleRequestRevision(estimationVersion: number) {
+    if (!requestId || decisionBusy) return
+    const reason = revisionReason.trim()
+    if (!reason) {
+      setDecisionError('A reason for revision is required.')
+      return
+    }
+    setDecisionBusy(true)
+    setDecisionError(null)
+    try {
+      await apiRequest(
+        `/api/v1/requests/${requestId}/estimate/request-revision`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            confirm: true,
+            estimationVersion,
+            reason,
+          }),
+        },
+      )
+      resetDecisionDialog()
+      await load()
+    } catch (err) {
+      setDecisionError(
+        err instanceof ApiError ? err.message : 'Revision request failed',
+      )
+    } finally {
+      setDecisionBusy(false)
+    }
+  }
+
+  async function handleWithdraw() {
+    if (!requestId || decisionBusy) return
+    const reason = withdrawReason.trim()
+    if (!reason) {
+      setDecisionError('A withdrawal reason is required.')
+      return
+    }
+    setDecisionBusy(true)
+    setDecisionError(null)
+    try {
+      await apiRequest(`/api/v1/requests/${requestId}/withdraw`, {
+        method: 'POST',
+        body: JSON.stringify({ confirm: true, reason }),
+      })
+      resetDecisionDialog()
+      await load()
+    } catch (err) {
+      setDecisionError(
+        err instanceof ApiError ? err.message : 'Withdrawal failed',
+      )
+    } finally {
+      setDecisionBusy(false)
     }
   }
 
@@ -534,6 +732,7 @@ export function RequestDetailPage() {
           jiraCreatedAt: flow?.jiraRecord?.createdAt ?? null,
         }
       }),
+      history: data.history ?? null,
     })
   }, [data])
 
@@ -551,6 +750,8 @@ export function RequestDetailPage() {
 
   const { request, completeness, readOnly } = data
   const flowEstimations = data.flowEstimations ?? []
+  const estimationPackages = data.estimationPackages ?? []
+  const approval = data.approval
   const primaryFlow = request.flows[0]
   const estimationCategories = data.estimationCategories ?? []
   const finalizedFlowCount = flowEstimations.filter(
@@ -559,8 +760,19 @@ export function RequestDetailPage() {
   const isPartiallyEstimated =
     request.status === 'PARTIALLY_ESTIMATED' ||
     (finalizedFlowCount > 0 && finalizedFlowCount < request.flows.length)
-  const isEstimationComplete =
-    request.status === 'ESTIMATION_COMPLETE' ||
+  const isAwaitingRequesterApproval =
+    request.status === 'AWAITING_REQUESTER_APPROVAL' ||
+    request.status === 'ESTIMATION_COMPLETE'
+  const isRequesterApproved = request.status === 'READY_FOR_DELIVERY_PLANNING'
+  const isWithdrawn = request.status === 'WITHDRAWN'
+  const isRevisionCycle =
+    request.status === 'REVISION_REQUESTED' ||
+    request.status === 'REASSESSMENT_IN_PROGRESS'
+  const hasArchitectEstimate =
+    isAwaitingRequesterApproval ||
+    isRequesterApproved ||
+    isRevisionCycle ||
+    isPartiallyEstimated ||
     (request.flows.length > 0 && finalizedFlowCount === request.flows.length)
   const hasBusinessContext =
     Boolean(String(request.projectValues.projectName ?? '').trim()) ||
@@ -571,6 +783,27 @@ export function RequestDetailPage() {
     request.status === 'DRAFT' &&
     completeness.missing.length === 0 &&
     (completeness.percent === 100 || hasBusinessContext)
+  const canApprove = Boolean(approval?.canApprove)
+  const canRequestRevision = Boolean(approval?.canRequestRevision)
+  const canWithdraw = Boolean(approval?.canWithdraw)
+  const estimationVersion =
+    approval?.currentEstimationVersion ??
+    request.currentEstimationVersion ??
+    estimationPackages.find((item) => item.status === 'AWAITING_APPROVAL')
+      ?.version ??
+    null
+  const latestRevisionReason =
+    approval?.latestRevisionReason ?? request.latestRevisionReason ?? null
+  const latestRevisionAt =
+    approval?.latestRevisionAt ?? request.latestRevisionAt ?? null
+  const withdrawalReason =
+    approval?.withdrawalReason ?? request.withdrawalReason ?? null
+  const withdrawnAt = approval?.withdrawnAt ?? request.withdrawnAt ?? null
+  const requesterApprovedHours =
+    approval?.approvedTotalHours ??
+    request.approvedTotalHours ??
+    (isRequesterApproved ? (request.totalEstimatedHours ?? null) : null)
+  const architectEstimateHours = request.totalEstimatedHours ?? null
 
   const requestTitle =
     formatIntakeValue(request.projectValues.projectName) || request.publicId
@@ -587,10 +820,6 @@ export function RequestDetailPage() {
   const suggestedEffort =
     suggestedTotals.length > 0
       ? suggestedTotals.reduce((sum, value) => sum + value, 0)
-      : null
-  const approvedEffort =
-    isEstimationComplete || isPartiallyEstimated
-      ? (request.totalEstimatedHours ?? null)
       : null
   const primaryTechnology = formatTechnology(primaryFlow?.platform)
   const goLive = formatGoLiveDisplay(request.projectValues.expectedGoLiveDate)
@@ -828,12 +1057,47 @@ export function RequestDetailPage() {
 
         <Panel className="!p-4">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {isEstimationComplete ? (
+            {isRequesterApproved ? (
               <>
                 <SummaryMetric
                   label="Approved Effort"
-                  value={formatHoursLabel(approvedEffort)}
+                  value={formatHoursLabel(requesterApprovedHours)}
                   emphasize
+                />
+                <SummaryMetric
+                  label="Suggested Effort"
+                  value={formatHoursLabel(
+                    suggestedEffort ??
+                      flowEstimations
+                        .map(
+                          (item) =>
+                            item.finalized?.submissionIndicativeTotal ?? null,
+                        )
+                        .find((value) => value != null) ??
+                      null,
+                  )}
+                  hint="Original suggestion"
+                />
+              </>
+            ) : hasArchitectEstimate ? (
+              <>
+                <SummaryMetric
+                  label={
+                    isAwaitingRequesterApproval
+                      ? 'Architect Estimate'
+                      : isPartiallyEstimated
+                        ? 'Architect Estimate'
+                        : 'Finalized Estimate'
+                  }
+                  value={formatHoursLabel(architectEstimateHours)}
+                  emphasize
+                  hint={
+                    isPartiallyEstimated
+                      ? 'Partial estimate in progress'
+                      : isAwaitingRequesterApproval
+                        ? 'Awaiting your approval'
+                        : undefined
+                  }
                 />
                 <SummaryMetric
                   label="Suggested Effort"
@@ -855,21 +1119,12 @@ export function RequestDetailPage() {
                 <SummaryMetric
                   label="Suggested Effort"
                   value={formatHoursLabel(suggestedEffort)}
-                  hint="Subject to architect approval."
+                  hint="Subject to architect assessment."
                   emphasize
                 />
                 <SummaryMetric
-                  label="Approved Effort"
-                  value={
-                    isPartiallyEstimated && approvedEffort != null
-                      ? formatHoursLabel(approvedEffort)
-                      : 'Pending'
-                  }
-                  hint={
-                    isPartiallyEstimated
-                      ? 'Partial approval in progress'
-                      : undefined
-                  }
+                  label="Architect Estimate"
+                  value="Pending"
                 />
               </>
             )}
@@ -1072,6 +1327,213 @@ export function RequestDetailPage() {
         active={activeTab === 'estimation'}
         className="space-y-4 pt-4"
       >
+        {isWithdrawn ? (
+          <Panel>
+            <PanelHeader title="Request withdrawn" />
+            <p className="text-sm text-of-ink-secondary">
+              This request was withdrawn
+              {withdrawnAt ? ` on ${formatDateTime(withdrawnAt)}` : ''}. Linked
+              ServiceNow and Jira records were closed. No further actions are
+              available.
+            </p>
+            {withdrawalReason ? (
+              <p className="mt-3 whitespace-pre-wrap rounded-lg border border-of-border bg-of-canvas/60 p-3 text-sm leading-relaxed text-of-ink">
+                {withdrawalReason}
+              </p>
+            ) : null}
+          </Panel>
+        ) : null}
+
+        {isAwaitingRequesterApproval && canApprove ? (
+          <Panel className="border-of-primary-border bg-of-primary-soft/40">
+            <PanelHeader
+              title="Awaiting Your Approval"
+              description="Review the architect estimate below. Approve to authorize delivery planning, request a revision with feedback, or withdraw the request."
+            />
+            <div className="mb-4 grid gap-3 sm:grid-cols-3">
+              <SummaryMetric
+                label="Request"
+                value={request.publicId}
+              />
+              <SummaryMetric
+                label="Architect Estimate"
+                value={formatHoursLabel(architectEstimateHours)}
+                emphasize
+              />
+              <SummaryMetric
+                label="Version"
+                value={
+                  estimationVersion != null ? `v${estimationVersion}` : '—'
+                }
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <PrimaryButton
+                type="button"
+                disabled={decisionBusy || estimationVersion == null}
+                onClick={() => {
+                  setDecisionError(null)
+                  setDecisionDialog('approve')
+                }}
+              >
+                Approve Estimate
+              </PrimaryButton>
+              {canRequestRevision ? (
+                <SecondaryButton
+                  type="button"
+                  disabled={decisionBusy || estimationVersion == null}
+                  onClick={() => {
+                    setDecisionError(null)
+                    setRevisionReason('')
+                    setDecisionDialog('revision')
+                  }}
+                >
+                  Request Revision
+                </SecondaryButton>
+              ) : null}
+              {canWithdraw ? (
+                <DangerButton
+                  type="button"
+                  disabled={decisionBusy}
+                  onClick={() => {
+                    setDecisionError(null)
+                    setWithdrawReason('')
+                    setDecisionDialog('withdraw')
+                  }}
+                >
+                  Withdraw Request
+                </DangerButton>
+              ) : null}
+            </div>
+          </Panel>
+        ) : null}
+
+        {!isAwaitingRequesterApproval && canWithdraw && !isWithdrawn ? (
+          <div className="flex justify-end">
+            <DangerButton
+              type="button"
+              disabled={decisionBusy}
+              onClick={() => {
+                setDecisionError(null)
+                setWithdrawReason('')
+                setDecisionDialog('withdraw')
+              }}
+            >
+              Withdraw Request
+            </DangerButton>
+          </div>
+        ) : null}
+
+        {isRequesterApproved ? (
+          <Panel>
+            <PanelHeader title="Requester-approved effort" />
+            <div className="grid gap-4 sm:grid-cols-3">
+              <SummaryMetric
+                label="Approved Effort"
+                value={formatHoursLabel(requesterApprovedHours)}
+                emphasize
+              />
+              <SummaryMetric
+                label="Approved version"
+                value={
+                  approval?.approvedEstimationVersion != null ||
+                  request.approvedEstimationVersion != null
+                    ? `v${approval?.approvedEstimationVersion ?? request.approvedEstimationVersion}`
+                    : '—'
+                }
+              />
+              <SummaryMetric
+                label="Approved on"
+                value={
+                  approval?.approvedAt || request.approvedAt
+                    ? formatDateTime(
+                        approval?.approvedAt ?? request.approvedAt ?? null,
+                      )
+                    : '—'
+                }
+              />
+            </div>
+          </Panel>
+        ) : null}
+
+        {latestRevisionReason ? (
+          <Panel>
+            <PanelHeader
+              title="Revision feedback"
+              description={
+                latestRevisionAt
+                  ? `Requested ${formatDateTime(latestRevisionAt)}`
+                  : undefined
+              }
+            />
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-of-ink">
+              {latestRevisionReason}
+            </p>
+          </Panel>
+        ) : null}
+
+        {estimationPackages.length > 0 ? (
+          <Panel>
+            <button
+              type="button"
+              className="flex w-full items-center justify-between gap-3 text-left"
+              aria-expanded={historyOpen}
+              onClick={() => setHistoryOpen((open) => !open)}
+            >
+              <span>
+                <span className="block text-sm font-semibold text-of-ink">
+                  Estimate version history
+                </span>
+                <span className="mt-0.5 block text-xs text-of-ink-muted">
+                  {estimationPackages.length} version
+                  {estimationPackages.length === 1 ? '' : 's'}
+                </span>
+              </span>
+              <span className="text-sm font-medium text-of-primary">
+                {historyOpen ? 'Hide' : 'Show'}
+              </span>
+            </button>
+            {historyOpen ? (
+              <ul className="mt-3 space-y-2 border-t border-of-border pt-3">
+                {estimationPackages.map((pkg) => (
+                  <li
+                    key={pkg.id}
+                    className="flex flex-wrap items-baseline justify-between gap-2 text-sm"
+                  >
+                    <div>
+                      <span className="font-medium text-of-ink">
+                        Version {pkg.version}
+                      </span>
+                      <span className="ml-2 text-of-ink-muted">
+                        {packageStatusLabel(pkg.status)}
+                      </span>
+                      {pkg.revisionReason ? (
+                        <p className="mt-1 text-of-ink-secondary">
+                          {pkg.revisionReason}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="text-right text-of-ink-muted">
+                      <div className="tabular-nums">
+                        {formatHoursLabel(pkg.totalHours)}
+                      </div>
+                      <div className="text-xs">
+                        {pkg.approvedAt
+                          ? formatDateTime(pkg.approvedAt)
+                          : pkg.finalizedAt
+                            ? formatDateTime(pkg.finalizedAt)
+                            : pkg.createdAt
+                              ? formatDateTime(pkg.createdAt)
+                              : null}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </Panel>
+        ) : null}
+
         {flowEstimations.length === 0 ? (
           <Panel>
             <p className="text-sm text-of-ink-secondary">
@@ -1089,9 +1551,12 @@ export function RequestDetailPage() {
                 estimation={estimation}
                 showFlowHeading={request.flows.length > 1}
                 categories={estimationCategories}
+                requesterApproved={isRequesterApproved}
                 solutionApproach={
                   estimation.finalized
-                    ? (flow?.assessment?.solutionApproach?.trim() || null)
+                    ? (estimation.finalized.solutionApproach?.trim() ||
+                        flow?.assessment?.solutionApproach?.trim() ||
+                        null)
                     : null
                 }
               />
@@ -1102,18 +1567,20 @@ export function RequestDetailPage() {
         {request.flows.length > 1 &&
         request.estimationCategoryTotals &&
         estimationCategories.length > 0 &&
-        (isPartiallyEstimated || isEstimationComplete) ? (
+        (isPartiallyEstimated || hasArchitectEstimate) ? (
           <Panel>
             <PanelHeader
               title={
-                isEstimationComplete
+                isRequesterApproved
                   ? 'Approved project totals'
-                  : 'Partial approved totals'
+                  : isPartiallyEstimated
+                    ? 'Partial architect totals'
+                    : 'Architect estimate totals'
               }
               description={
-                isEstimationComplete
-                  ? undefined
-                  : `${finalizedFlowCount} of ${request.flows.length} flows approved so far.`
+                isPartiallyEstimated
+                  ? `${finalizedFlowCount} of ${request.flows.length} flows finalized so far.`
+                  : undefined
               }
             />
             <table className="min-w-full text-left text-sm">
@@ -1141,10 +1608,14 @@ export function RequestDetailPage() {
                 })}
                 <tr>
                   <td className="px-2 py-2 font-semibold">
-                    {isEstimationComplete ? 'Total' : 'Approved subtotal'}
+                    {isPartiallyEstimated ? 'Subtotal' : 'Total'}
                   </td>
                   <td className="px-2 py-2 text-right font-semibold tabular-nums">
-                    {formatHours(request.totalEstimatedHours)}
+                    {formatHours(
+                      isRequesterApproved
+                        ? requesterApprovedHours
+                        : request.totalEstimatedHours,
+                    )}
                   </td>
                 </tr>
               </tbody>
@@ -1211,6 +1682,116 @@ export function RequestDetailPage() {
         record={drawer.record}
         onClose={drawer.close}
       />
+
+      <ConfirmDialog
+        open={decisionDialog === 'approve'}
+        title="Approve estimate"
+        message={
+          <>
+            Approve the architect estimate for{' '}
+            <span className="font-medium text-of-ink">{request.publicId}</span>
+            {architectEstimateHours != null
+              ? ` (${formatHoursLabel(architectEstimateHours)})`
+              : ''}
+            ? This authorizes the request for delivery planning.
+          </>
+        }
+        confirmLabel="Approve Estimate"
+        busy={decisionBusy}
+        confirmDisabled={estimationVersion == null}
+        onConfirm={() => {
+          if (estimationVersion == null) return
+          void handleApproveEstimate(estimationVersion)
+        }}
+        onCancel={closeDecisionDialog}
+      >
+        {decisionError ? (
+          <p className="text-sm text-of-danger" role="alert">
+            {decisionError}
+          </p>
+        ) : null}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={decisionDialog === 'revision'}
+        title="Request revision"
+        message={
+          <>
+            Describe what needs to change in the architect estimate for{' '}
+            <span className="font-medium text-of-ink">{request.publicId}</span>.
+            The Solution Architect will reassess based on your feedback.
+          </>
+        }
+        confirmLabel="Submit Revision Request"
+        busy={decisionBusy}
+        confirmDisabled={
+          estimationVersion == null || revisionReason.trim().length === 0
+        }
+        onConfirm={() => {
+          if (estimationVersion == null) return
+          void handleRequestRevision(estimationVersion)
+        }}
+        onCancel={closeDecisionDialog}
+      >
+        <label className="block" htmlFor="revision-reason">
+          <span className="text-sm font-medium text-of-ink">
+            Reason for revision
+          </span>
+          <TextTextarea
+            id="revision-reason"
+            rows={4}
+            disabled={decisionBusy}
+            value={revisionReason}
+            placeholder="Explain what should be revised."
+            onChange={(event) => setRevisionReason(event.target.value)}
+            className="mt-1.5"
+          />
+        </label>
+        {decisionError ? (
+          <p className="mt-2 text-sm text-of-danger" role="alert">
+            {decisionError}
+          </p>
+        ) : null}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={decisionDialog === 'withdraw'}
+        title="Withdraw request"
+        message={
+          <>
+            Withdraw{' '}
+            <span className="font-medium text-of-ink">{request.publicId}</span>?
+            This permanently closes the request and closes linked ServiceNow and
+            Jira records. This cannot be undone.
+          </>
+        }
+        confirmLabel="Withdraw Request"
+        busy={decisionBusy}
+        destructive
+        confirmDisabled={withdrawReason.trim().length === 0}
+        onConfirm={() => void handleWithdraw()}
+        onCancel={closeDecisionDialog}
+      >
+        <label className="block" htmlFor="withdraw-reason">
+          <span className="text-sm font-medium text-of-ink">
+            Reason for withdrawal
+          </span>
+          <TextTextarea
+            id="withdraw-reason"
+            rows={4}
+            disabled={decisionBusy}
+            value={withdrawReason}
+            placeholder="Explain why this request is being withdrawn."
+            onChange={(event) => setWithdrawReason(event.target.value)}
+            className="mt-1.5"
+          />
+        </label>
+        {decisionError ? (
+          <p className="mt-2 text-sm text-of-danger" role="alert">
+            {decisionError}
+          </p>
+        ) : null}
+      </ConfirmDialog>
     </div>
   )
 }

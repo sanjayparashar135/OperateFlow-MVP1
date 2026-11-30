@@ -25,7 +25,7 @@ describe('buildRequesterActivityEvents', () => {
 
     expect(events.map((event) => event.label)).toEqual([
       'Request submitted',
-      'Effort approved',
+      'Architect estimate finalized',
     ])
     expect(events[0]?.actor).toBe('Alex Requester')
     expect(events[1]?.detail).toBe('FLOW-1 · Primary')
@@ -58,7 +58,7 @@ describe('buildRequesterActivityEvents', () => {
       'ServiceNow record created',
       'Jira record created',
       'Assessment started',
-      'Effort approved',
+      'Architect estimate finalized',
     ])
     expect(events[1]?.detail).toBe('RITM001')
     expect(events[2]?.detail).toBe('OF-101')

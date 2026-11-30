@@ -293,7 +293,7 @@ describe('Build 9 assessment workflow (isolated)', () => {
         } | null
       }>
     }
-    expect(body.request.status).toBe('ESTIMATION_COMPLETE')
+    expect(body.request.status).toBe('AWAITING_REQUESTER_APPROVAL')
     expect(body.flowEstimations[0]?.finalized?.adjustmentReason).toContain(
       'mapping',
     )

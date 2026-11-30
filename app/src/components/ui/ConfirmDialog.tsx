@@ -1,4 +1,4 @@
-import { useEffect, useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { DangerButton, PrimaryButton, SecondaryButton } from './Field'
 
@@ -10,6 +10,8 @@ interface ConfirmDialogProps {
   cancelLabel?: string
   busy?: boolean
   destructive?: boolean
+  confirmDisabled?: boolean
+  children?: ReactNode
   onConfirm: () => void
   onCancel: () => void
 }
@@ -22,23 +24,52 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   busy = false,
   destructive = false,
+  confirmDisabled = false,
+  children,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
   const titleId = useId()
   const descriptionId = useId()
   const cancelId = useId()
+  const onCancelRef = useRef(onCancel)
+  const busyRef = useRef(busy)
+
+  useEffect(() => {
+    onCancelRef.current = onCancel
+    busyRef.current = busy
+  }, [onCancel, busy])
 
   useEffect(() => {
     if (!open) return
+
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+
+    // Focus management must run only when the dialog opens.
+    // Do not re-focus on parent re-renders (e.g. controlled textarea typing).
     document.getElementById(cancelId)?.focus()
 
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !busy) onCancel()
+      if (event.key === 'Escape' && !busyRef.current) {
+        onCancelRef.current()
+      }
     }
+
     document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [open, busy, onCancel, cancelId])
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      if (
+        previouslyFocused &&
+        document.contains(previouslyFocused) &&
+        typeof previouslyFocused.focus === 'function'
+      ) {
+        previouslyFocused.focus()
+      }
+    }
+  }, [open, cancelId])
 
   if (!open) return null
 
@@ -61,7 +92,9 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
-        className="relative z-10 w-full max-w-md rounded-2xl border border-of-border bg-of-surface p-5 shadow-of-panel"
+        className={`relative z-10 w-full rounded-2xl border border-of-border bg-of-surface p-5 shadow-of-panel ${
+          children ? 'max-w-lg' : 'max-w-md'
+        }`}
       >
         <h2 id={titleId} className="text-base font-semibold text-of-ink">
           {title}
@@ -69,6 +102,7 @@ export function ConfirmDialog({
         <div id={descriptionId} className="mt-2 text-sm text-of-ink-muted">
           {message}
         </div>
+        {children ? <div className="mt-4">{children}</div> : null}
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <SecondaryButton
             id={cancelId}
@@ -79,11 +113,19 @@ export function ConfirmDialog({
             {cancelLabel}
           </SecondaryButton>
           {destructive ? (
-            <DangerButton type="button" disabled={busy} onClick={onConfirm}>
+            <DangerButton
+              type="button"
+              disabled={busy || confirmDisabled}
+              onClick={onConfirm}
+            >
               {busy ? 'Working…' : confirmLabel}
             </DangerButton>
           ) : (
-            <PrimaryButton type="button" disabled={busy} onClick={onConfirm}>
+            <PrimaryButton
+              type="button"
+              disabled={busy || confirmDisabled}
+              onClick={onConfirm}
+            >
               {busy ? 'Working…' : confirmLabel}
             </PrimaryButton>
           )}

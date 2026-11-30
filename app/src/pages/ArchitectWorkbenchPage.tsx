@@ -37,7 +37,7 @@ interface QueueItem {
   totalEstimatedHours: number | null
 }
 
-type QueueCategory = 'needs' | 'in_progress' | 'completed'
+type QueueCategory = 'needs' | 'in_progress' | 'revision' | 'completed'
 
 function categoryFor(status: string): QueueCategory {
   if (status === 'SUBMITTED') return 'needs'
@@ -47,12 +47,19 @@ function categoryFor(status: string): QueueCategory {
   ) {
     return 'in_progress'
   }
+  if (
+    status === 'REVISION_REQUESTED' ||
+    status === 'REASSESSMENT_IN_PROGRESS'
+  ) {
+    return 'revision'
+  }
   return 'completed'
 }
 
 const CATEGORIES: Array<{ id: QueueCategory; label: string }> = [
   { id: 'needs', label: 'Needs Assessment' },
   { id: 'in_progress', label: 'In Progress' },
+  { id: 'revision', label: 'Revision Requested' },
   { id: 'completed', label: 'Completed' },
 ]
 
@@ -95,7 +102,7 @@ export function ArchitectWorkbenchPage() {
   }, [permissions?.canAssessRequests, q, platform, requestType])
 
   const counts = useMemo(() => {
-    const next = { needs: 0, in_progress: 0, completed: 0 }
+    const next = { needs: 0, in_progress: 0, revision: 0, completed: 0 }
     for (const item of queue) next[categoryFor(item.status)] += 1
     return next
   }, [queue])
@@ -111,7 +118,7 @@ export function ArchitectWorkbenchPage() {
 
   return (
     <div className="of-page space-y-5">
-      <PageHeader description="Triage submitted requests for assessment and effort approval." />
+      <PageHeader description="Triage submitted requests for assessment, revision, and estimate finalization." />
 
       <Panel>
         <div className="mb-4 flex flex-wrap gap-2">
@@ -202,7 +209,7 @@ export function ArchitectWorkbenchPage() {
                   <th>Request</th>
                   <th>Technology / Type</th>
                   <th>Suggested</th>
-                  <th>Approved</th>
+                  <th>Estimate</th>
                   <th>Go-live</th>
                   <th>Status</th>
                   <th>Submitted</th>

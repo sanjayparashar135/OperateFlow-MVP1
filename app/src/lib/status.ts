@@ -10,8 +10,18 @@ export function projectStatusLabel(status: string): string {
       return 'Assessment in Progress'
     case 'PARTIALLY_ESTIMATED':
       return 'Partially Estimated'
+    case 'AWAITING_REQUESTER_APPROVAL':
+      return 'Awaiting Requester Approval'
+    case 'REVISION_REQUESTED':
+      return 'Revision Requested'
+    case 'REASSESSMENT_IN_PROGRESS':
+      return 'Reassessment in Progress'
+    case 'READY_FOR_DELIVERY_PLANNING':
+      return 'Ready for Delivery Planning'
+    case 'WITHDRAWN':
+      return 'Withdrawn'
     case 'ESTIMATION_COMPLETE':
-      return 'Estimation Complete'
+      return 'Awaiting Requester Approval'
     default:
       return status
   }
@@ -27,8 +37,18 @@ export function projectStatusTone(status: string): BadgeTone {
       return 'ai'
     case 'PARTIALLY_ESTIMATED':
       return 'warning'
-    case 'ESTIMATION_COMPLETE':
+    case 'AWAITING_REQUESTER_APPROVAL':
+      return 'warning'
+    case 'REVISION_REQUESTED':
+      return 'warning'
+    case 'REASSESSMENT_IN_PROGRESS':
+      return 'ai'
+    case 'READY_FOR_DELIVERY_PLANNING':
       return 'success'
+    case 'WITHDRAWN':
+      return 'danger'
+    case 'ESTIMATION_COMPLETE':
+      return 'warning'
     default:
       return 'neutral'
   }

@@ -96,6 +96,9 @@ export const architectRoutes: FastifyPluginAsync<
             jiraIssueKeys: item.jiraRecords.map((j) => j.issueKey),
             platforms: [...new Set(item.flows.map((f) => f.platform))],
             requestTypes: [...new Set(item.flows.map((f) => f.requestType))],
+            latestRevisionReason: item.latestRevisionReason ?? null,
+            latestRevisionAt: item.latestRevisionAt ?? null,
+            currentEstimationVersion: item.currentEstimationVersion ?? null,
             flowCount: item.flows.length,
             estimatedFlowCount: item.flows.filter(
               (f) => f.assessmentStatus === 'ESTIMATED',
@@ -179,40 +182,81 @@ export const architectRoutes: FastifyPluginAsync<
         })
       }
 
-      let assessment = flow.assessment
-      if (!assessment) {
-        assessment = await getOrCreateAssessmentDraft(options.prisma, {
+      try {
+        const assessment = await getOrCreateAssessmentDraft(options.prisma, {
           flowId: flow.id,
           architectId: request.user!.id,
         })
-      }
 
-      await ensureAssessmentBaseline(options.prisma, { flowId: flow.id })
+        await ensureAssessmentBaseline(options.prisma, { flowId: flow.id })
 
-      const refreshed = await options.prisma.flowAssessment.findUniqueOrThrow({
-        where: { id: assessment.id },
-      })
+        const refreshed = await options.prisma.flowAssessment.findUniqueOrThrow({
+          where: { id: assessment.id },
+        })
 
-      const historical = await previewHistoricalEligibility(
-        options.prisma,
-        flow.id,
-      )
+        const historical = await previewHistoricalEligibility(
+          options.prisma,
+          flow.id,
+        )
 
-      const titles = await resolveReferenceTitles(options.prisma, [
-        ...snapshotReferenceIssueKeys(refreshed.historicalBaselineSnapshot),
-        ...historical.historical.map((item) => item.issueKey),
-      ])
+        const titles = await resolveReferenceTitles(options.prisma, [
+          ...snapshotReferenceIssueKeys(refreshed.historicalBaselineSnapshot),
+          ...historical.historical.map((item) => item.issueKey),
+        ])
 
-      return {
-        flow: {
-          ...flow,
+        const requestDetail = await options.prisma.intakeRequest.findUniqueOrThrow(
+          {
+            where: { id: flow.requestId },
+            select: {
+              id: true,
+              publicId: true,
+              status: true,
+              latestRevisionReason: true,
+              latestRevisionAt: true,
+              currentEstimationVersion: true,
+              totalEstimatedHours: true,
+            },
+          },
+        )
+
+        return {
+          flow: {
+            ...flow,
+            assessment: refreshed,
+            request: {
+              ...flow.request,
+              ...requestDetail,
+            },
+          },
           assessment: refreshed,
-        },
-        assessment: refreshed,
-        historical,
-        referenceTitles: Object.fromEntries(titles),
-        estimationCategories: ESTIMATION_CATEGORIES,
-        requestId: request.requestId,
+          historical,
+          referenceTitles: Object.fromEntries(titles),
+          estimationCategories: ESTIMATION_CATEGORIES,
+          revisionContext: {
+            latestRevisionReason: requestDetail.latestRevisionReason,
+            latestRevisionAt: requestDetail.latestRevisionAt,
+            previousEstimationVersion:
+              refreshed.estimationVersion > 0
+                ? refreshed.estimationVersion
+                : null,
+            previousTotalHours: refreshed.totalHours,
+          },
+          requestId: request.requestId,
+        }
+      } catch (error) {
+        const err = error as {
+          statusCode?: number
+          message?: string
+          code?: string
+        }
+        if (err.statusCode) {
+          return reply.status(err.statusCode).send({
+            error: err.code ?? 'assessment_error',
+            message: err.message,
+            requestId: request.requestId,
+          })
+        }
+        throw error
       }
     },
   )
@@ -237,6 +281,7 @@ export const architectRoutes: FastifyPluginAsync<
           uatHours: z.number().nonnegative().nullable().optional(),
           productionHours: z.number().nonnegative().nullable().optional(),
           estimationAdjustmentReason: z.string().nullable().optional(),
+          architectRevisionResponse: z.string().nullable().optional(),
         })
         .parse(request.body)
 
@@ -286,6 +331,7 @@ export const architectRoutes: FastifyPluginAsync<
           uatHours: z.number().nonnegative().optional(),
           productionHours: z.number().nonnegative().optional(),
           estimationAdjustmentReason: z.string().nullable().optional(),
+          architectRevisionResponse: z.string().nullable().optional(),
         })
         .parse(request.body)
 

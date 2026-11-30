@@ -7,6 +7,7 @@ import {
 import { DatabaseJiraIntegration } from '../integrations/jira-db.js'
 import { DatabaseServiceNowIntegration } from '../integrations/servicenow-db.js'
 import { loadPendingFlowDiscoveries } from '../ai/pending-flows.js'
+import { recordRequestHistory } from '../lifecycle/history.js'
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -340,6 +341,17 @@ export async function submitRequest(
             include: { fields: { orderBy: { displayOrder: 'asc' } } },
           },
         },
+      })
+
+      await recordRequestHistory(tx, {
+        requestId: refreshed.id,
+        eventType: 'REQUEST_SUBMITTED',
+        actorId: input.requesterId,
+        actorRole: refreshed.requester.role,
+        previousStatus: 'DRAFT',
+        newStatus: 'SUBMITTED',
+        detail: 'Request submitted for assessment',
+        createdAt: submittedAt,
       })
 
       return {

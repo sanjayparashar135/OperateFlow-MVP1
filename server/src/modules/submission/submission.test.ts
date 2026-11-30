@@ -495,14 +495,18 @@ describe('submission and assessment (Builds 4 & 5)', () => {
     }
     expect(finalized.assessment.status).toBe('FINALIZED')
     expect(finalized.assessment.totalHours).toBe(expectedTotal)
-    expect(finalized.assessment.request.status).toBe('ESTIMATION_COMPLETE')
+    expect(finalized.assessment.request.status).toBe(
+      'AWAITING_REQUESTER_APPROVAL',
+    )
     expect(finalized.assessment.request.totalEstimatedHours).toBe(
       expectedTotal,
     )
     expect(finalized.assessment.flow.jiraRecord.estimatedEffortHours).toBe(
       expectedTotal,
     )
-    expect(finalized.assessment.flow.jiraRecord.status).toBe('Estimated')
+    expect(finalized.assessment.flow.jiraRecord.status).toBe(
+      'Awaiting Requester Approval',
+    )
 
     const finalizeOneOfMulti = await app.inject({
       method: 'POST',

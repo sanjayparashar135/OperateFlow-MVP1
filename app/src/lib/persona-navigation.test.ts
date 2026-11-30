@@ -10,6 +10,8 @@ const empty: Permissions = {
   canSubmitOwnRequest: false,
   canReadSubmitted: false,
   canAssessRequests: false,
+  canDecideOwnEstimate: false,
+  canPlanDelivery: false,
   canManageUsers: false,
   canConfigureTemplates: false,
   canAccessObservability: false,

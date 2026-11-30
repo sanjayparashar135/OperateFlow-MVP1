@@ -17,6 +17,10 @@ export interface Permissions {
   canSubmitOwnRequest: boolean
   canReadSubmitted: boolean
   canAssessRequests: boolean
+  /** Requester decisions on own submitted estimates */
+  canDecideOwnEstimate: boolean
+  /** View delivery-planning eligible requests */
+  canPlanDelivery: boolean
   canManageUsers: boolean
   canConfigureTemplates: boolean
   canAccessObservability: boolean
@@ -50,6 +54,8 @@ export function permissionsFor(user: AuthUser): Permissions {
     canSubmitOwnRequest: isRequester,
     canReadSubmitted,
     canAssessRequests: isArchitect,
+    canDecideOwnEstimate: isRequester,
+    canPlanDelivery: isProjectManager || isAdmin,
     canManageUsers: isAdmin,
     canConfigureTemplates: isAdmin,
     // Observability and AI admin surfaces are administrator-only (Build 7).
@@ -94,5 +100,16 @@ export function canSubmitRequest(
     permissionsFor(user).canSubmitOwnRequest &&
     user.id === request.requesterId &&
     request.status === 'DRAFT'
+  )
+}
+
+export function canDecideOwnEstimate(
+  user: AuthUser,
+  request: { requesterId: string; isEvaluation?: boolean },
+): boolean {
+  if (request.isEvaluation) return false
+  return (
+    permissionsFor(user).canDecideOwnEstimate &&
+    user.id === request.requesterId
   )
 }

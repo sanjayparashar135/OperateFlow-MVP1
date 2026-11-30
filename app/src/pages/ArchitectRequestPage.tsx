@@ -143,6 +143,8 @@ interface AssessmentPayload {
   historicalBaselineSource: string | null
   submissionIndicativeSnapshot: HistoricalSnapshot | null
   estimationAdjustmentReason: string | null
+  architectRevisionResponse: string | null
+  estimationVersion?: number | null
   aiGenerationStatus: AiGenerationStatus
   aiGenerationError: string | null
   aiSuggestedSolutionApproach: string | null
@@ -165,6 +167,7 @@ interface AssessmentForm {
   uatHours: string
   productionHours: string
   estimationAdjustmentReason: string
+  architectRevisionResponse: string
 }
 
 const EMPTY_FORM: AssessmentForm = {
@@ -179,6 +182,7 @@ const EMPTY_FORM: AssessmentForm = {
   uatHours: '',
   productionHours: '',
   estimationAdjustmentReason: '',
+  architectRevisionResponse: '',
 }
 
 const HOUR_FIELD_BY_CATEGORY: Record<CategoryKey, HourFieldKey> = {
@@ -275,6 +279,7 @@ function formFromAssessment(assessment: AssessmentPayload): AssessmentForm {
     uatHours: hoursFrom(assessment.uatHours),
     productionHours: hoursFrom(assessment.productionHours),
     estimationAdjustmentReason: assessment.estimationAdjustmentReason ?? '',
+    architectRevisionResponse: assessment.architectRevisionResponse ?? '',
   }
 }
 
@@ -334,6 +339,9 @@ export function ArchitectRequestPage() {
     submittedAt?: string | null
     totalEstimatedHours?: number | null
     estimationCategoryTotals?: Record<string, number> | null
+    latestRevisionReason?: string | null
+    latestRevisionAt?: string | null
+    currentEstimationVersion?: number | null
     projectValues: Record<string, unknown>
     requester: { name: string; email: string }
     serviceNowRecord?: { snowNumber: string } | null
@@ -686,7 +694,7 @@ export function ArchitectRequestPage() {
   }
 
   function focusInvalidField(message: string) {
-    if (/adjustment/i.test(message)) {
+    if (/adjustment|revision response|requester feedback/i.test(message)) {
       setActiveTab('estimation')
       return
     }
@@ -720,6 +728,8 @@ export function ArchitectRequestPage() {
           productionHours: parseHours(form.productionHours) ?? null,
           estimationAdjustmentReason:
             form.estimationAdjustmentReason.trim() || null,
+          architectRevisionResponse:
+            form.architectRevisionResponse.trim() || null,
         }),
       })
       dirtyByFlowRef.current.set(selectedFlowId, false)
@@ -740,6 +750,21 @@ export function ArchitectRequestPage() {
     if (hoursAdjusted && form.estimationAdjustmentReason.trim().length < 8) {
       const message =
         'Adjustment justification is required when architect hours differ from the suggested estimate (minimum 8 characters).'
+      setActionError(message)
+      focusInvalidField(message)
+      return
+    }
+    const revisionCycle =
+      request?.status === 'REVISION_REQUESTED' ||
+      request?.status === 'REASSESSMENT_IN_PROGRESS' ||
+      Boolean(request?.latestRevisionReason) ||
+      (assessment?.estimationVersion ?? 0) > 0
+    if (
+      revisionCycle &&
+      form.architectRevisionResponse.trim().length < 8
+    ) {
+      const message =
+        'An architect response explaining how requester feedback was addressed is required (minimum 8 characters).'
       setActionError(message)
       focusInvalidField(message)
       return
@@ -766,6 +791,8 @@ export function ArchitectRequestPage() {
             productionHours: parseHours(form.productionHours),
             estimationAdjustmentReason:
               form.estimationAdjustmentReason.trim() || null,
+            architectRevisionResponse:
+              form.architectRevisionResponse.trim() || null,
           }),
         },
       )
@@ -1011,9 +1038,20 @@ export function ArchitectRequestPage() {
     historicalAvailable ? historicalTotal : null,
   )
   const architectLabel = formatHoursLabel(architectTotal)
-  const approvedLabel = finalized
+  const finalizedLabel = finalized
     ? formatHoursLabel(architectTotal)
     : '—'
+  const showRevisionFeedback =
+    Boolean(request.latestRevisionReason) ||
+    request.status === 'REVISION_REQUESTED' ||
+    request.status === 'REASSESSMENT_IN_PROGRESS'
+  const needsRevisionResponse =
+    !finalized &&
+    (request.status === 'REVISION_REQUESTED' ||
+      request.status === 'REASSESSMENT_IN_PROGRESS' ||
+      Boolean(request.latestRevisionReason) ||
+      (assessment?.estimationVersion ?? 0) > 0)
+  const previousEstimateHours = request.totalEstimatedHours ?? null
 
   return (
     <div className="of-page flex w-full flex-col gap-4">
@@ -1078,8 +1116,8 @@ export function ArchitectRequestPage() {
             {finalized ? (
               <>
                 <Metric
-                  label="Approved Effort"
-                  value={approvedLabel}
+                  label="Finalized Estimate"
+                  value={finalizedLabel}
                   emphasize
                 />
                 <Metric label="Suggested Effort" value={suggestedLabel} />
@@ -1116,6 +1154,32 @@ export function ArchitectRequestPage() {
             )}
           </div>
         </Panel>
+
+        {showRevisionFeedback && request.latestRevisionReason ? (
+          <Panel className="border-amber-200 bg-amber-50/60">
+            <PanelHeader
+              title="Requester revision feedback"
+              description={
+                request.latestRevisionAt
+                  ? `Requested ${formatDateTime(request.latestRevisionAt)}`
+                  : undefined
+              }
+            />
+            <div className="mb-3 grid gap-3 sm:grid-cols-2">
+              <Metric
+                label="Previous estimate"
+                value={formatHoursLabel(previousEstimateHours)}
+              />
+              <Metric
+                label="Status"
+                value={projectStatusLabel(request.status)}
+              />
+            </div>
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-of-ink">
+              {request.latestRevisionReason}
+            </p>
+          </Panel>
+        ) : null}
 
         {multiFlow ? (
           <div className="flex flex-wrap gap-2">
@@ -1474,7 +1538,7 @@ export function ArchitectRequestPage() {
                 title="Effort Estimation"
                 description={
                   finalized
-                    ? 'Approved effort for this integration flow.'
+                    ? 'Finalized architect estimate for this integration flow.'
                     : 'Review the suggested effort and adjust where necessary.'
                 }
               />
@@ -1525,7 +1589,7 @@ export function ArchitectRequestPage() {
                         Suggested Hours
                       </th>
                       <th className="px-2 py-2 font-medium text-right">
-                        {finalized ? 'Approved Hours' : 'Architect Estimate'}
+                        {finalized ? 'Finalized Hours' : 'Architect Estimate'}
                       </th>
                     </tr>
                   </thead>
@@ -1627,6 +1691,50 @@ export function ArchitectRequestPage() {
                     }
                   />
                 </div>
+              ) : null}
+
+              {needsRevisionResponse ||
+              (finalized && form.architectRevisionResponse.trim()) ? (
+                finalized ? (
+                  form.architectRevisionResponse.trim() ? (
+                    <div className="mt-4">
+                      <h3 className="m-0 mb-2 text-sm font-semibold text-of-ink">
+                        Response to requester feedback
+                      </h3>
+                      <p className="whitespace-pre-wrap rounded-lg border border-of-border bg-of-canvas/60 p-3 text-sm leading-relaxed text-of-ink">
+                        {form.architectRevisionResponse}
+                      </p>
+                    </div>
+                  ) : null
+                ) : (
+                  <div className="mt-4 space-y-2 rounded-lg border border-of-primary-border bg-of-primary-soft/40 p-4">
+                    <label
+                      className="block"
+                      htmlFor="architect-revision-response"
+                    >
+                      <span className="text-sm font-semibold text-of-ink">
+                        Response to requester feedback
+                      </span>
+                      <span className="mt-0.5 block text-xs text-of-ink-muted">
+                        Required before finalizing a revised estimate. Distinct
+                        from adjustment justification.
+                      </span>
+                    </label>
+                    <TextTextarea
+                      id="architect-revision-response"
+                      rows={4}
+                      disabled={busy}
+                      value={form.architectRevisionResponse}
+                      placeholder="Explain how the revised estimate addresses the requester feedback."
+                      onChange={(event) =>
+                        updateForm((prev) => ({
+                          ...prev,
+                          architectRevisionResponse: event.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                )
               ) : null}
 
               </div>
@@ -1748,7 +1856,7 @@ export function ArchitectRequestPage() {
 
       {request.estimationCategoryTotals ? (
         <Panel>
-          <PanelHeader title="Project-level approved totals" />
+          <PanelHeader title="Project-level estimate totals" />
           <table className="min-w-full text-left text-sm">
             <thead className="border-b border-of-border text-of-ink-muted">
               <tr>

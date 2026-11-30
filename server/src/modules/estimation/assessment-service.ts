@@ -1,7 +1,12 @@
 import { Prisma } from '../../generated/prisma/client.js'
 import type { PrismaClient } from '../../db/prisma.js'
 import { DatabaseJiraIntegration } from '../integrations/jira-db.js'
-import { deriveProjectStatus, jiraStatusForFlow } from '../lifecycle/status.js'
+import { recordRequestHistory } from '../lifecycle/history.js'
+import { beginArchitectReassessment } from '../lifecycle/approval-service.js'
+import {
+  deriveProjectStatus,
+  jiraStatusForFlow,
+} from '../lifecycle/status.js'
 import {
   ESTIMATION_CATEGORIES,
   breakdownFromAssessment,
@@ -9,6 +14,7 @@ import {
   sumBreakdown,
   validateBreakdownHours,
 } from './categories.js'
+import { ensureEstimationPackageAfterFinalization } from './package-service.js'
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -21,6 +27,10 @@ async function recalculateProjectTotals(
   prisma: PrismaClient | Prisma.TransactionClient,
   requestId: string,
 ) {
+  const request = await prisma.intakeRequest.findUniqueOrThrow({
+    where: { id: requestId },
+    select: { status: true },
+  })
   const flows = await prisma.intakeFlow.findMany({
     where: { requestId },
     include: { assessment: true },
@@ -29,6 +39,7 @@ async function recalculateProjectTotals(
 
   const projectStatus = deriveProjectStatus(
     flows.map((flow) => flow.assessmentStatus),
+    request.status,
   )
 
   const categoryTotals = emptyBreakdown()
@@ -72,7 +83,7 @@ export async function listAssessmentQueue(
 ) {
   const requests = await prisma.intakeRequest.findMany({
     where: {
-      status: { not: 'DRAFT' },
+      status: { notIn: ['DRAFT', 'WITHDRAWN', 'READY_FOR_DELIVERY_PLANNING'] },
       isEvaluation: false,
     },
     include: {
@@ -139,9 +150,32 @@ export async function getOrCreateAssessmentDraft(
   if (!flow || flow.request.status === 'DRAFT') {
     throw Object.assign(new Error('Flow not found'), { statusCode: 404 })
   }
+  if (flow.request.status === 'WITHDRAWN') {
+    throw Object.assign(new Error('Withdrawn requests cannot be assessed'), {
+      statusCode: 409,
+      code: 'WITHDRAWN',
+    })
+  }
+  if (flow.request.status === 'READY_FOR_DELIVERY_PLANNING') {
+    throw Object.assign(
+      new Error('Requester-approved requests cannot be reassessed here'),
+      { statusCode: 409, code: 'ALREADY_APPROVED' },
+    )
+  }
   if (!flow.jiraRecord) {
     throw Object.assign(new Error('Jira record missing for flow'), {
       statusCode: 409,
+    })
+  }
+
+  if (
+    flow.assessment?.status === 'FINALIZED' &&
+    (flow.request.status === 'REVISION_REQUESTED' ||
+      flow.request.status === 'REASSESSMENT_IN_PROGRESS')
+  ) {
+    return beginArchitectReassessment(prisma, {
+      flowId: input.flowId,
+      architectId: input.architectId,
     })
   }
 
@@ -173,6 +207,16 @@ export async function getOrCreateAssessmentDraft(
     })
 
     await recalculateProjectTotals(tx, flow.requestId)
+    await recordRequestHistory(tx, {
+      requestId: flow.requestId,
+      flowId: flow.id,
+      eventType: 'ASSESSMENT_STARTED',
+      actorId: input.architectId,
+      actorRole: 'SOLUTION_ARCHITECT',
+      previousStatus: flow.request.status,
+      newStatus: 'ASSESSMENT_IN_PROGRESS',
+      detail: 'Architect started assessment',
+    })
     return assessment
   })
 
@@ -195,6 +239,7 @@ export async function saveAssessmentDraft(
     uatHours?: number | null
     productionHours?: number | null
     estimationAdjustmentReason?: string | null
+    architectRevisionResponse?: string | null
   },
 ) {
   const assessment = await getOrCreateAssessmentDraft(prisma, {
@@ -281,6 +326,10 @@ export async function saveAssessmentDraft(
         input.estimationAdjustmentReason !== undefined
           ? input.estimationAdjustmentReason
           : assessment.estimationAdjustmentReason,
+      architectRevisionResponse:
+        input.architectRevisionResponse !== undefined
+          ? input.architectRevisionResponse
+          : assessment.architectRevisionResponse,
     },
   })
 
@@ -318,6 +367,7 @@ export async function finalizeAssessment(
     uatHours?: number
     productionHours?: number
     estimationAdjustmentReason?: string | null
+    architectRevisionResponse?: string | null
   },
 ) {
   if (!input.confirm) {
@@ -345,7 +395,11 @@ export async function finalizeAssessment(
 
   const flow = await prisma.intakeFlow.findUniqueOrThrow({
     where: { id: input.flowId },
-    include: { assessment: true, jiraRecord: true },
+    include: {
+      assessment: true,
+      jiraRecord: true,
+      request: true,
+    },
   })
 
   if (!flow.assessment || !flow.jiraRecord) {
@@ -354,11 +408,37 @@ export async function finalizeAssessment(
     })
   }
 
+  if (flow.request.status === 'WITHDRAWN') {
+    throw Object.assign(new Error('Withdrawn requests cannot be finalized'), {
+      statusCode: 409,
+      code: 'WITHDRAWN',
+    })
+  }
+
   if (flow.assessment.status === 'FINALIZED') {
     throw Object.assign(new Error('Assessment is already finalized'), {
       statusCode: 409,
       code: 'ALREADY_FINALIZED',
     })
+  }
+
+  const isRevisionCycle =
+    flow.assessment.estimationVersion > 0 ||
+    flow.request.status === 'REVISION_REQUESTED' ||
+    flow.request.status === 'REASSESSMENT_IN_PROGRESS'
+
+  const revisionResponse = (
+    input.architectRevisionResponse ??
+    flow.assessment.architectRevisionResponse ??
+    ''
+  ).trim()
+  if (isRevisionCycle && revisionResponse.length < 8) {
+    throw Object.assign(
+      new Error(
+        'An architect response explaining how requester feedback was addressed is required',
+      ),
+      { statusCode: 400, code: 'REVISION_RESPONSE_REQUIRED' },
+    )
   }
 
   const validated = validateBreakdownHours(
@@ -409,6 +489,7 @@ export async function finalizeAssessment(
 
   const totalHours = sumBreakdown(validated.breakdown)
   const finalizedAt = new Date()
+  const nextVersion = flow.assessment.estimationVersion + 1
 
   return prisma.$transaction(async (tx) => {
     const locked = await tx.flowAssessment.updateMany({
@@ -419,6 +500,7 @@ export async function finalizeAssessment(
       data: {
         status: 'FINALIZED',
         finalizedAt,
+        estimationVersion: nextVersion,
         discoveryHours: validated.breakdown.discovery,
         developmentHours: validated.breakdown.development,
         sitHours: validated.breakdown.sit,
@@ -434,6 +516,8 @@ export async function finalizeAssessment(
         risksConstraints:
           input.risksConstraints ?? flow.assessment!.risksConstraints,
         estimationAdjustmentReason: differs ? reason : reason || null,
+        architectRevisionResponse: isRevisionCycle ? revisionResponse : null,
+        architectId: input.architectId,
       },
     })
 
@@ -459,6 +543,28 @@ export async function finalizeAssessment(
 
     await recalculateProjectTotals(tx, flow.requestId)
 
+    await recordRequestHistory(tx, {
+      requestId: flow.requestId,
+      flowId: flow.id,
+      eventType: 'ASSESSMENT_FINALIZED',
+      actorId: input.architectId,
+      actorRole: 'SOLUTION_ARCHITECT',
+      previousStatus: flow.request.status,
+      newStatus: 'ESTIMATED',
+      estimationVersion: nextVersion,
+      effortHours: totalHours,
+      detail: isRevisionCycle
+        ? 'Architect reassessment finalized'
+        : 'Architect estimate finalized',
+      createdAt: finalizedAt,
+    })
+
+    await ensureEstimationPackageAfterFinalization(tx, {
+      requestId: flow.requestId,
+      architectId: input.architectId,
+      isRevisionCycle,
+    })
+
     return tx.flowAssessment.findUniqueOrThrow({
       where: { id: flow.assessment!.id },
       include: {
@@ -470,6 +576,7 @@ export async function finalizeAssessment(
             status: true,
             totalEstimatedHours: true,
             estimationCategoryTotals: true,
+            currentEstimationVersion: true,
           },
         },
       },

@@ -132,9 +132,21 @@ describe('estimation unit helpers', () => {
       deriveProjectStatus(['ESTIMATED', 'PENDING_ASSESSMENT']),
     ).toBe('PARTIALLY_ESTIMATED')
     expect(deriveProjectStatus(['ESTIMATED', 'ESTIMATED'])).toBe(
-      'ESTIMATION_COMPLETE',
+      'AWAITING_REQUESTER_APPROVAL',
     )
-    expect(deriveProjectStatus(['ESTIMATED'])).toBe('ESTIMATION_COMPLETE')
+    expect(deriveProjectStatus(['ESTIMATED'])).toBe(
+      'AWAITING_REQUESTER_APPROVAL',
+    )
+    expect(
+      deriveProjectStatus(['ESTIMATED'], 'READY_FOR_DELIVERY_PLANNING'),
+    ).toBe('READY_FOR_DELIVERY_PLANNING')
+    expect(deriveProjectStatus(['ESTIMATED'], 'WITHDRAWN')).toBe('WITHDRAWN')
+    expect(
+      deriveProjectStatus(
+        ['ESTIMATED', 'ASSESSMENT_IN_PROGRESS'],
+        'REASSESSMENT_IN_PROGRESS',
+      ),
+    ).toBe('REASSESSMENT_IN_PROGRESS')
   })
 
   it('validateEstimationAgentOutput rejects invented Jira keys', () => {

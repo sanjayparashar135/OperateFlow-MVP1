@@ -9,6 +9,7 @@ import { aiAdminRoutes } from './modules/ai-admin/routes.js'
 import { demoDataRoutes } from './modules/demo-data/routes.js'
 import { aiRoutes } from './modules/ai/routes.js'
 import { architectRoutes } from './modules/architect/routes.js'
+import { lifecycleRoutes } from './modules/lifecycle/routes.js'
 import { authRoutes } from './modules/auth/routes.js'
 import { loginRateLimitPlugin } from './modules/auth/login-rate-limit.js'
 import { healthRoutes } from './modules/health/routes.js'
@@ -83,6 +84,7 @@ export async function buildApp(options: BuildAppOptions) {
   await app.register(intakeRoutes, { prisma })
   await app.register(aiRoutes, { prisma, env: options.env })
   await app.register(architectRoutes, { prisma, env: options.env })
+  await app.register(lifecycleRoutes, { prisma })
   await app.register(integrationRoutes, { prisma })
   await app.register(observabilityRoutes, { prisma, env: options.env })
   await app.register(adminRoutes, { prisma })
