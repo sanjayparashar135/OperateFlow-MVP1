@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import { PageHeader } from '../../components/layout/PageHeader'
+import { MetricCard, MetricStrip } from '../../components/admin/MetricCard'
 import { Panel, PanelHeader } from '../../components/ui/Panel'
 import {
   FieldLabel,
@@ -30,22 +32,38 @@ interface TemplateField {
   description?: string
 }
 
-const FIVE_AREA_KEYS = new Set([
+const FIVE_AREA_KEYS = [
   'platform',
   'flowRequestType',
   'projectCode',
   'expectedGoLiveDate',
   'expectedBusinessLogic',
-])
+] as const
 
-function resolutionLabel(field: TemplateField): string {
-  if (field.systemManaged && field.fieldKey !== 'platform' && field.fieldKey !== 'flowRequestType') {
-    return 'System-managed'
-  }
-  if (FIVE_AREA_KEYS.has(field.fieldKey)) {
-    return 'Must be addressed (PROVIDED or CONFIRMED_TBD)'
-  }
-  return field.requiredMode
+const FIVE_AREA_KEY_SET = new Set<string>(FIVE_AREA_KEYS)
+
+const BUSINESS_AREA_COPY: Record<string, { title: string; summary: string }> = {
+  platform: {
+    title: 'Technology',
+    summary: 'Integration technology for the request (for example OIC or OMFT).',
+  },
+  flowRequestType: {
+    title: 'Request type',
+    summary: 'Whether this is a new capability or a change to an existing one.',
+  },
+  projectCode: {
+    title: 'Project code',
+    summary: 'Business project identifier used for delivery tracking.',
+  },
+  expectedGoLiveDate: {
+    title: 'Expected go-live date',
+    summary: 'Target date when the capability should be live — or confirmed TBD.',
+  },
+  expectedBusinessLogic: {
+    title: 'Expected business logic',
+    summary:
+      'What the business needs accomplished — not how the solution is implemented.',
+  },
 }
 
 export function AdminTemplatesPage() {
@@ -54,6 +72,7 @@ export function AdminTemplatesPage() {
   const [draftVersion, setDraftVersion] = useState<number | null>(null)
   const [publishedVersion, setPublishedVersion] = useState<number | null>(null)
   const [systemOpen, setSystemOpen] = useState(false)
+  const [expandedFieldId, setExpandedFieldId] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -80,36 +99,23 @@ export function AdminTemplatesPage() {
     )
   }, [permissions, refresh])
 
-  const businessFields = useMemo(
-    () =>
+  const businessFields = useMemo(() => {
+    const byKey = new Map(
       fields
-        .filter(
-          (field) =>
-            FIVE_AREA_KEYS.has(field.fieldKey) ||
-            (field.scope === 'PROJECT' &&
-              field.groupKey === 'business' &&
-              !field.systemManaged),
-        )
-        .sort((a, b) => a.displayOrder - b.displayOrder),
-    [fields],
-  )
+        .filter((field) => FIVE_AREA_KEY_SET.has(field.fieldKey))
+        .map((field) => [field.fieldKey, field]),
+    )
+    return FIVE_AREA_KEYS.map((key) => byKey.get(key)).filter(
+      (field): field is TemplateField => Boolean(field),
+    )
+  }, [fields])
 
   const systemFields = useMemo(() => {
-    const businessIds = new Set(
-      fields
-        .filter(
-          (field) =>
-            FIVE_AREA_KEYS.has(field.fieldKey) ||
-            (field.scope === 'PROJECT' &&
-              field.groupKey === 'business' &&
-              !field.systemManaged),
-        )
-        .map((field) => field.id),
-    )
+    const businessIds = new Set(businessFields.map((field) => field.id))
     return fields
       .filter((field) => !businessIds.has(field.id))
       .sort((a, b) => a.displayOrder - b.displayOrder)
-  }, [fields])
+  }, [fields, businessFields])
 
   if (!permissions?.canConfigureTemplates) {
     return (
@@ -139,9 +145,9 @@ export function AdminTemplatesPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="of-page space-y-5">
       <PageHeader
-        description="Simplified Intelligent Intake template — five business information areas for delivery assessment."
+        description="Intelligent Intake gathers five business information areas. Each area must be addressed before submission — a provided value or an explicit confirmed TBD both count."
         actions={
           <PrimaryButton
             type="button"
@@ -171,129 +177,173 @@ export function AdminTemplatesPage() {
         </p>
       ) : null}
       {error ? (
-        <p className="text-sm text-rose-700" role="alert">
+        <p className="text-sm text-of-danger" role="alert">
           {error}
         </p>
       ) : null}
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-of-border bg-of-surface px-4 py-3">
-          <p className="m-0 text-xs text-of-ink-muted">Active published version</p>
-          <p className="mt-1 m-0 text-lg font-semibold text-of-ink">
-            {publishedVersion ?? '—'}
-          </p>
-        </div>
-        <div className="rounded-xl border border-of-border bg-of-surface px-4 py-3">
-          <p className="m-0 text-xs text-of-ink-muted">Editable draft version</p>
-          <p className="mt-1 m-0 text-lg font-semibold text-of-ink">
-            {draftVersion ?? '—'}
-          </p>
-        </div>
-        <div className="rounded-xl border border-of-border bg-of-surface px-4 py-3">
-          <p className="m-0 text-xs text-of-ink-muted">Business information areas</p>
-          <p className="mt-1 m-0 text-lg font-semibold text-of-ink">
-            {businessFields.length}
-          </p>
-        </div>
-      </div>
+      <MetricStrip>
+        <MetricCard
+          emphasize
+          label="Published version"
+          value={publishedVersion ?? '—'}
+        />
+        <MetricCard
+          emphasize
+          label="Draft version"
+          value={draftVersion ?? '—'}
+        />
+        <MetricCard
+          emphasize
+          label="Business areas"
+          value={`${businessFields.length} / 5`}
+          hint="All five must be addressed"
+        />
+        <MetricCard
+          emphasize
+          label="System fields"
+          value={systemFields.length}
+          hint="Identity & structural"
+        />
+      </MetricStrip>
 
       <Panel>
         <PanelHeader
           title="Five information areas"
-          description="Technology, request type, project code, expected go-live date, and expected business logic."
+          description="Technology, request type, project code, expected go-live date, and expected business logic. Expand an area to edit guidance. Changes autosave when you leave a field."
         />
-        <div className="space-y-4">
-          {businessFields.map((field) => (
-            <div
-              key={field.id}
-              className="rounded-xl border border-of-border p-4"
-            >
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <p className="m-0 font-medium text-of-ink">{field.label}</p>
-                <Badge tone="neutral">{field.fieldKey}</Badge>
-                <Badge tone="primary">{resolutionLabel(field)}</Badge>
-                {Array.isArray(field.allowedValues) &&
-                field.allowedValues.length > 0 ? (
-                  <Badge tone="neutral">
-                    Values: {field.allowedValues.join(', ')}
-                  </Badge>
+        <div className="mb-4 rounded-lg border border-of-border bg-of-canvas px-3 py-2 text-sm text-of-ink-secondary">
+          Submission readiness requires all five areas to be addressed. Confirmed
+          TBD is acceptable when the business does not yet know a value.
+        </div>
+        <div className="space-y-2">
+          {businessFields.map((field) => {
+            const copy = BUSINESS_AREA_COPY[field.fieldKey]
+            const open = expandedFieldId === field.id
+            return (
+              <div
+                key={field.id}
+                className="rounded-xl border border-of-border overflow-hidden"
+              >
+                <button
+                  type="button"
+                  className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-of-canvas/80"
+                  onClick={() =>
+                    setExpandedFieldId((current) =>
+                      current === field.id ? null : field.id,
+                    )
+                  }
+                  aria-expanded={open}
+                >
+                  <span className="mt-0.5 text-of-ink-muted" aria-hidden>
+                    {open ? (
+                      <ChevronDown className="h-4 w-4" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4" />
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-of-ink">
+                        {copy?.title ?? field.label}
+                      </span>
+                      <Badge tone="primary">Must be addressed</Badge>
+                      {Array.isArray(field.allowedValues) &&
+                      field.allowedValues.length > 0 ? (
+                        <Badge tone="neutral">
+                          {field.allowedValues.join(', ')}
+                        </Badge>
+                      ) : null}
+                    </span>
+                    <span className="mt-1 block text-sm text-of-ink-muted">
+                      {copy?.summary ?? field.description ?? field.label}
+                    </span>
+                  </span>
+                </button>
+                {open ? (
+                  <div className="border-t border-of-border bg-of-surface px-4 py-4">
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <div className="md:col-span-2">
+                        <FieldLabel htmlFor={`guidance-${field.id}`}>
+                          Field guidance
+                        </FieldLabel>
+                        <TextTextarea
+                          id={`guidance-${field.id}`}
+                          value={field.aiGuidance}
+                          onChange={(event) => {
+                            const value = event.target.value
+                            setFields((current) =>
+                              current.map((item) =>
+                                item.id === field.id
+                                  ? { ...item, aiGuidance: value }
+                                  : item,
+                              ),
+                            )
+                          }}
+                          onBlur={(event) => {
+                            void saveField(field.id, {
+                              aiGuidance: event.target.value,
+                            })
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel htmlFor={`example-${field.id}`}>
+                          Example
+                        </FieldLabel>
+                        <TextTextarea
+                          id={`example-${field.id}`}
+                          value={field.exampleText}
+                          onChange={(event) => {
+                            const value = event.target.value
+                            setFields((current) =>
+                              current.map((item) =>
+                                item.id === field.id
+                                  ? { ...item, exampleText: value }
+                                  : item,
+                              ),
+                            )
+                          }}
+                          onBlur={(event) => {
+                            void saveField(field.id, {
+                              exampleText: event.target.value,
+                            })
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel htmlFor={`mode-${field.id}`}>
+                          Required mode
+                        </FieldLabel>
+                        <TextSelect
+                          id={`mode-${field.id}`}
+                          value={field.requiredMode}
+                          disabled={
+                            field.structurallyEssential || field.systemManaged
+                          }
+                          onChange={(event) => {
+                            const value = event.target.value
+                            setFields((current) =>
+                              current.map((item) =>
+                                item.id === field.id
+                                  ? { ...item, requiredMode: value }
+                                  : item,
+                              ),
+                            )
+                            void saveField(field.id, { requiredMode: value })
+                          }}
+                        >
+                          <option value="MANDATORY">Mandatory</option>
+                          <option value="OPTIONAL">Optional</option>
+                          <option value="CONDITIONAL">Conditional</option>
+                        </TextSelect>
+                      </div>
+                    </div>
+                  </div>
                 ) : null}
               </div>
-              <div className="grid gap-3 md:grid-cols-2">
-                <div className="md:col-span-2">
-                  <FieldLabel htmlFor={`guidance-${field.id}`}>
-                    Field guidance
-                  </FieldLabel>
-                  <TextTextarea
-                    id={`guidance-${field.id}`}
-                    value={field.aiGuidance}
-                    onChange={(event) => {
-                      const value = event.target.value
-                      setFields((current) =>
-                        current.map((item) =>
-                          item.id === field.id
-                            ? { ...item, aiGuidance: value }
-                            : item,
-                        ),
-                      )
-                    }}
-                    onBlur={(event) => {
-                      void saveField(field.id, {
-                        aiGuidance: event.target.value,
-                      })
-                    }}
-                  />
-                </div>
-                <div>
-                  <FieldLabel htmlFor={`example-${field.id}`}>Example</FieldLabel>
-                  <TextTextarea
-                    id={`example-${field.id}`}
-                    value={field.exampleText}
-                    onChange={(event) => {
-                      const value = event.target.value
-                      setFields((current) =>
-                        current.map((item) =>
-                          item.id === field.id
-                            ? { ...item, exampleText: value }
-                            : item,
-                        ),
-                      )
-                    }}
-                    onBlur={(event) => {
-                      void saveField(field.id, {
-                        exampleText: event.target.value,
-                      })
-                    }}
-                  />
-                </div>
-                <div>
-                  <FieldLabel htmlFor={`mode-${field.id}`}>
-                    Required mode
-                  </FieldLabel>
-                  <TextSelect
-                    id={`mode-${field.id}`}
-                    value={field.requiredMode}
-                    disabled={field.structurallyEssential || field.systemManaged}
-                    onChange={(event) => {
-                      const value = event.target.value
-                      setFields((current) =>
-                        current.map((item) =>
-                          item.id === field.id
-                            ? { ...item, requiredMode: value }
-                            : item,
-                        ),
-                      )
-                      void saveField(field.id, { requiredMode: value })
-                    }}
-                  >
-                    <option value="MANDATORY">Mandatory</option>
-                    <option value="OPTIONAL">Optional</option>
-                    <option value="CONDITIONAL">Conditional</option>
-                  </TextSelect>
-                </div>
-              </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       </Panel>
 
@@ -308,7 +358,8 @@ export function AdminTemplatesPage() {
               System-managed & identity fields
             </p>
             <p className="mt-1 m-0 text-sm text-of-ink-muted">
-              Request title, requester, request date, and flow identifiers.
+              Request title, requester, request date, and flow identifiers —
+              not part of the five business areas.
             </p>
           </div>
           <span className="text-sm text-of-primary">
@@ -316,14 +367,13 @@ export function AdminTemplatesPage() {
           </span>
         </button>
         {systemOpen ? (
-          <ul className="mt-4 m-0 space-y-2 p-0 list-none">
+          <ul className="mt-4 m-0 list-none space-y-2 p-0">
             {systemFields.map((field) => (
               <li
                 key={field.id}
                 className="rounded-lg border border-of-border px-3 py-2 text-sm"
               >
                 <span className="font-medium text-of-ink">{field.label}</span>
-                <span className="text-of-ink-muted"> · {field.fieldKey}</span>
                 {field.systemManaged ? (
                   <Badge tone="neutral" className="ml-2">
                     System
@@ -335,7 +385,7 @@ export function AdminTemplatesPage() {
         ) : null}
       </Panel>
 
-      <p className="text-xs text-of-ink-muted">
+      <p className="m-0 text-xs text-of-ink-muted">
         Historical published template versions remain immutable. Editing updates
         the unpublished draft; publish to create the next active version.
       </p>

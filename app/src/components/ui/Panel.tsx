@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 interface PanelProps {
   children: ReactNode
   className?: string
-  padding?: 'md' | 'lg'
+  padding?: 'sm' | 'md' | 'lg'
 }
 
 export function Panel({
@@ -11,7 +11,8 @@ export function Panel({
   className = '',
   padding = 'md',
 }: PanelProps) {
-  const pad = padding === 'lg' ? 'p-6' : 'p-5'
+  const pad =
+    padding === 'lg' ? 'p-6' : padding === 'sm' ? 'p-3.5' : 'p-4 sm:p-[1.125rem]'
   return (
     <section
       className={`rounded-xl border border-of-border bg-of-surface shadow-of-panel ${pad} ${className}`}
@@ -25,14 +26,23 @@ interface PanelHeaderProps {
   title: string
   description?: string
   action?: ReactNode
+  count?: number
 }
 
-export function PanelHeader({ title, description, action }: PanelHeaderProps) {
+export function PanelHeader({
+  title,
+  description,
+  action,
+  count,
+}: PanelHeaderProps) {
   return (
-    <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+    <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        <h2 className="m-0 text-base font-semibold tracking-tight text-of-ink">
+        <h2 className="of-section-title m-0">
           {title}
+          {typeof count === 'number' ? (
+            <span className="font-medium text-of-ink-muted">{` (${count})`}</span>
+          ) : null}
         </h2>
         {description ? (
           <p className="mt-1 text-sm text-of-ink-muted">{description}</p>

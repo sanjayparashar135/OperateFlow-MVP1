@@ -1,18 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { X } from 'lucide-react'
+import { Activity } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader'
+import { MetricCard, MetricStrip } from '../components/admin/MetricCard'
+import { SideDrawer } from '../components/admin/SideDrawer'
 import { Panel, PanelHeader } from '../components/ui/Panel'
 import { Badge } from '../components/ui/Badge'
+import { EmptyState } from '../components/ui/EmptyState'
+import { Tabs, TabPanel } from '../components/ui/Tabs'
 import {
   FieldLabel,
   PrimaryButton,
-  SecondaryButton,
   TextInput,
   TextSelect,
 } from '../components/ui/Field'
 import { useAuth } from '../context/AuthContext'
 import { apiRequest, ApiError } from '../lib/api'
+import { formatDateTime } from '../lib/format'
+import {
+  agentLabel,
+  aiStatusLabel,
+  aiStatusTone,
+  executionTypeLabel,
+  executionTypeTone,
+  formatCad,
+  formatCompactNumber,
+  formatDurationMs,
+  workflowLabel,
+} from '../lib/admin-display'
 
 interface Overview {
   totalTraces: number
@@ -32,6 +47,7 @@ interface TraceListItem {
   id: string
   startedAt: string
   workflowName: string
+  executionType?: string
   status: string
   durationMs: number | null
   llmCallCount: number
@@ -40,7 +56,7 @@ interface TraceListItem {
   cachedInputTokens: number
   estimatedCostCad: number | null
   correlationId: string
-  request: { id: string; publicId: string } | null
+  request: { id: string; publicId: string; isEvaluation?: boolean } | null
 }
 
 interface TraceSpan {
@@ -90,15 +106,12 @@ interface TraceDetail {
 
 type DetailTab = 'overview' | 'execution' | 'usage' | 'validation'
 
-function formatCad(value: number | null | undefined): string {
-  if (value === null || value === undefined) return 'Unavailable'
-  return `CA$${value.toFixed(4)}`
-}
-
-function formatMs(value: number | null | undefined): string {
-  if (value === null || value === undefined) return '—'
-  return `${value} ms`
-}
+const DETAIL_TABS: Array<{ id: DetailTab; label: string }> = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'execution', label: 'Execution' },
+  { id: 'usage', label: 'Usage' },
+  { id: 'validation', label: 'Validation' },
+]
 
 export function ObservabilityPage() {
   const { permissions } = useAuth()
@@ -110,6 +123,8 @@ export function ObservabilityPage() {
   const [detailTab, setDetailTab] = useState<DetailTab>('overview')
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
+  /** Default hides evaluation / candidate-test / debug-replay artifacts. */
+  const [executionType, setExecutionType] = useState('BUSINESS')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [apiOk, setApiOk] = useState<boolean | null>(null)
@@ -117,10 +132,11 @@ export function ObservabilityPage() {
   const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({})
   const returnFocusId = useRef<string | null>(null)
 
-  async function refreshList() {
+  const refreshList = useCallback(async () => {
     const params = new URLSearchParams()
     if (query.trim()) params.set('q', query.trim())
     if (status) params.set('status', status)
+    if (executionType) params.set('executionType', executionType)
     const [overviewRes, tracesRes, healthRes, readyRes] = await Promise.all([
       apiRequest<{ overview: Overview }>('/api/v1/observability/overview'),
       apiRequest<{ traces: TraceListItem[] }>(
@@ -133,7 +149,7 @@ export function ObservabilityPage() {
     setTraces(tracesRes.traces)
     setApiOk(healthRes.status === 'ok')
     setDbOk(readyRes.status === 'ready' && readyRes.database === 'up')
-  }
+  }, [query, status, executionType])
 
   useEffect(() => {
     if (!permissions?.canAccessObservability) {
@@ -145,6 +161,8 @@ export function ObservabilityPage() {
         setError(err instanceof ApiError ? err.message : 'Failed to load'),
       )
       .finally(() => setLoading(false))
+    // Initial load only; subsequent refreshes use Apply.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [permissions])
 
   useEffect(() => {
@@ -166,7 +184,7 @@ export function ObservabilityPage() {
       )
   }, [selectedId])
 
-  function closeDrawer() {
+  const closeDrawer = useCallback(() => {
     const focusId = returnFocusId.current ?? selectedId
     setSelectedId(null)
     setDetail(null)
@@ -176,15 +194,6 @@ export function ObservabilityPage() {
         rowRefs.current[focusId]?.focus()
       })
     }
-  }
-
-  useEffect(() => {
-    if (!selectedId) return
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') closeDrawer()
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
   }, [selectedId])
 
   const selectedSpan = useMemo(
@@ -224,75 +233,73 @@ export function ObservabilityPage() {
   }
 
   if (loading) {
-    return <p className="text-sm text-of-ink-muted">Loading observability…</p>
+    return (
+      <div className="of-page">
+        <p className="text-sm text-of-ink-muted">Loading observability…</p>
+      </div>
+    )
   }
 
-  const tabs: Array<{ id: DetailTab; label: string }> = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'execution', label: 'Execution' },
-    { id: 'usage', label: 'Usage' },
-    { id: 'validation', label: 'Validation' },
-  ]
-
   return (
-    <div className="space-y-5">
-      <PageHeader description="AI execution traces, token usage, estimated CAD cost, and application health." />
+    <div className="of-page space-y-5">
+      <PageHeader description="Execution traces, latency, and estimated CAD cost." />
 
       {error ? (
-        <p className="text-sm text-rose-700" role="alert">
+        <p className="text-sm text-of-danger" role="alert">
           {error}
         </p>
       ) : null}
 
+      <div className="flex flex-wrap items-center gap-2 text-xs text-of-ink-muted">
+        <span>Readiness</span>
+        <Badge tone={apiOk ? 'success' : 'danger'}>
+          API {apiOk ? 'Healthy' : 'Down'}
+        </Badge>
+        <Badge tone={dbOk ? 'success' : 'danger'}>
+          Database {dbOk ? 'Ready' : 'Down'}
+        </Badge>
+      </div>
+
+      {overview ? (
+        <>
+          <MetricStrip>
+            <MetricCard
+              emphasize
+              label="Traces"
+              value={formatCompactNumber(overview.totalTraces)}
+              hint={`${formatCompactNumber(overview.llmCalls)} LLM calls`}
+            />
+            <MetricCard
+              emphasize
+              label="Succeeded / Failed"
+              value={`${overview.succeeded} / ${overview.failed}`}
+            />
+            <MetricCard
+              emphasize
+              label="P95 latency"
+              value={formatDurationMs(overview.p95LatencyMs)}
+              hint={`Avg ${formatDurationMs(overview.averageLatencyMs)}`}
+            />
+            <MetricCard
+              emphasize
+              label="Est. CAD cost"
+              value={formatCad(overview.estimatedCostCad)}
+            />
+          </MetricStrip>
+          <p className="m-0 text-xs text-of-ink-muted">{overview.pricingNote}</p>
+        </>
+      ) : null}
+
       <Panel>
         <PanelHeader
-          title="Application health"
-          description="Runtime connectivity for the OperateFlow API and database."
+          title="Traces"
+          description="Filter business or evaluation executions and open a trace for span-level detail."
         />
-        <div className="flex flex-wrap gap-2">
-          <Badge tone={apiOk ? 'success' : 'danger'}>
-            API {apiOk ? 'Healthy' : 'Down'}
-          </Badge>
-          <Badge tone={dbOk ? 'success' : 'danger'}>
-            Database {dbOk ? 'Ready' : 'Down'}
-          </Badge>
-        </div>
-      </Panel>
-
-      {overview ? (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {[
-            ['Traces', String(overview.totalTraces)],
-            ['Succeeded / Failed', `${overview.succeeded} / ${overview.failed}`],
-            ['LLM calls', String(overview.llmCalls)],
-            ['Tokens', String(overview.totalTokens)],
-            ['Cached tokens', String(overview.cachedInputTokens)],
-            ['Cache utilization', `${overview.cacheUtilization}%`],
-            ['Est. CAD cost', formatCad(overview.estimatedCostCad)],
-            [
-              'Avg / p95 latency',
-              `${formatMs(overview.averageLatencyMs)} / ${formatMs(overview.p95LatencyMs)}`,
-            ],
-          ].map(([label, value]) => (
-            <Panel key={label}>
-              <p className="text-xs font-semibold tracking-[0.06em] text-of-ink-muted uppercase">
-                {label}
-              </p>
-              <p className="mt-2 text-xl font-semibold text-of-ink">{value}</p>
-            </Panel>
-          ))}
-        </div>
-      ) : null}
-
-      {overview ? (
-        <p className="text-xs text-of-ink-muted">{overview.pricingNote}</p>
-      ) : null}
-
-      <Panel>
-        <PanelHeader title="Traces" />
-        <div className="mb-4 grid gap-3 md:grid-cols-3">
-          <div>
-            <FieldLabel htmlFor="obs-q">Search</FieldLabel>
+        <div className="mb-4 flex flex-wrap items-end gap-3">
+          <div className="min-w-[12rem] flex-1">
+            <FieldLabel htmlFor="obs-q" showOptionalHint={false}>
+              Search
+            </FieldLabel>
             <TextInput
               id="obs-q"
               value={query}
@@ -300,8 +307,10 @@ export function ObservabilityPage() {
               placeholder="Correlation ID or request"
             />
           </div>
-          <div>
-            <FieldLabel htmlFor="obs-status">Status</FieldLabel>
+          <div className="w-36">
+            <FieldLabel htmlFor="obs-status" showOptionalHint={false}>
+              Status
+            </FieldLabel>
             <TextSelect
               id="obs-status"
               value={status}
@@ -314,41 +323,56 @@ export function ObservabilityPage() {
               <option value="RUNNING">Running</option>
             </TextSelect>
           </div>
-          <div className="flex items-end">
-            <button
-              type="button"
-              className="rounded-lg bg-of-primary px-4 py-2.5 text-sm font-semibold text-white"
-              onClick={() => {
-                void refreshList().catch((err) =>
-                  setError(
-                    err instanceof ApiError ? err.message : 'Refresh failed',
-                  ),
-                )
-              }}
+          <div className="w-44">
+            <FieldLabel htmlFor="obs-execution" showOptionalHint={false}>
+              Execution type
+            </FieldLabel>
+            <TextSelect
+              id="obs-execution"
+              value={executionType}
+              onChange={(event) => setExecutionType(event.target.value)}
             >
-              Apply filters
-            </button>
+              <option value="BUSINESS">Business</option>
+              <option value="">All types</option>
+              <option value="EVALUATION">Evaluation</option>
+              <option value="CANDIDATE_TEST">Candidate test</option>
+              <option value="DEBUG_REPLAY">Debug replay</option>
+            </TextSelect>
           </div>
+          <PrimaryButton
+            type="button"
+            onClick={() => {
+              void refreshList().catch((err) =>
+                setError(
+                  err instanceof ApiError ? err.message : 'Refresh failed',
+                ),
+              )
+            }}
+          >
+            Apply
+          </PrimaryButton>
         </div>
 
         {traces.length === 0 ? (
-          <p className="text-sm text-of-ink-muted">
-            No AI traces yet. Run an Intelligent Intake conversation to populate
-            observability.
-          </p>
+          <EmptyState
+            icon={Activity}
+            title="No traces match these filters"
+            description="Run an Intelligent Intake conversation or clear filters to populate observability."
+          />
         ) : (
           <div className="overflow-x-auto">
-            <table className="min-w-full text-left text-sm">
-              <thead className="text-xs tracking-wide text-of-ink-muted uppercase">
+            <table className="of-table">
+              <thead>
                 <tr>
-                  <th className="px-2 py-2">Time</th>
-                  <th className="px-2 py-2">Workflow</th>
-                  <th className="px-2 py-2">Request</th>
-                  <th className="px-2 py-2">Status</th>
-                  <th className="px-2 py-2">Duration</th>
-                  <th className="px-2 py-2">LLM</th>
-                  <th className="px-2 py-2">Tokens</th>
-                  <th className="px-2 py-2">CAD</th>
+                  <th>Time</th>
+                  <th>Workflow</th>
+                  <th>Type</th>
+                  <th>Request</th>
+                  <th>Status</th>
+                  <th>Duration</th>
+                  <th>LLM</th>
+                  <th>Tokens</th>
+                  <th>CAD</th>
                 </tr>
               </thead>
               <tbody>
@@ -359,7 +383,7 @@ export function ObservabilityPage() {
                       rowRefs.current[trace.id] = node
                     }}
                     tabIndex={0}
-                    className={`cursor-pointer border-t border-of-border hover:bg-of-canvas focus:outline-none focus:ring-2 focus:ring-of-primary/30 ${
+                    className={`cursor-pointer focus:outline-none focus:ring-2 focus:ring-of-primary/30 ${
                       selectedId === trace.id ? 'bg-of-primary-soft/40' : ''
                     }`}
                     onClick={() => {
@@ -374,34 +398,27 @@ export function ObservabilityPage() {
                       }
                     }}
                   >
-                    <td className="px-2 py-2 whitespace-nowrap">
-                      {new Date(trace.startedAt).toLocaleString()}
+                    <td className="whitespace-nowrap">
+                      {formatDateTime(trace.startedAt)}
                     </td>
-                    <td className="px-2 py-2">{trace.workflowName}</td>
-                    <td className="px-2 py-2">
-                      {trace.request?.publicId ?? '—'}
-                    </td>
-                    <td className="px-2 py-2">
-                      <Badge
-                        tone={
-                          trace.status === 'SUCCEEDED'
-                            ? 'success'
-                            : trace.status === 'FAILED'
-                              ? 'danger'
-                              : 'neutral'
-                        }
-                      >
-                        {trace.status}
+                    <td>{workflowLabel(trace.workflowName)}</td>
+                    <td>
+                      <Badge tone={executionTypeTone(trace.executionType)}>
+                        {executionTypeLabel(trace.executionType)}
                       </Badge>
                     </td>
-                    <td className="px-2 py-2">{formatMs(trace.durationMs)}</td>
-                    <td className="px-2 py-2">{trace.llmCallCount}</td>
-                    <td className="px-2 py-2">
-                      {trace.inputTokens + trace.outputTokens}
+                    <td className="of-mono-id">
+                      {trace.request?.publicId ?? '—'}
                     </td>
-                    <td className="px-2 py-2">
-                      {formatCad(trace.estimatedCostCad)}
+                    <td>
+                      <Badge tone={aiStatusTone(trace.status)}>
+                        {aiStatusLabel(trace.status)}
+                      </Badge>
                     </td>
+                    <td>{formatDurationMs(trace.durationMs)}</td>
+                    <td>{trace.llmCallCount}</td>
+                    <td>{trace.inputTokens + trace.outputTokens}</td>
+                    <td>{formatCad(trace.estimatedCostCad)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -410,293 +427,278 @@ export function ObservabilityPage() {
         )}
       </Panel>
 
-      {selectedId ? (
-        <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/30">
-          <button
-            type="button"
-            className="h-full flex-1 cursor-default"
-            aria-label="Close trace detail"
-            onClick={closeDrawer}
-          />
-          <aside
-            className="flex h-full w-full max-w-[min(100vw,72vw)] flex-col border-l border-of-border bg-of-surface shadow-of-panel"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Trace detail"
-          >
-            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-of-border px-5 py-4">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-of-ink">Trace detail</p>
-                <p className="mt-1 truncate text-xs text-of-ink-muted">
-                  {detail
-                    ? `${detail.workflowName} · ${detail.correlationId}`
-                    : 'Loading…'}
-                </p>
-              </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                {detail ? (
-                  <Link
-                    className="inline-flex"
-                    to={`/admin/debugger?traceId=${detail.id}`}
-                  >
-                    <PrimaryButton type="button" className="!px-3 !py-2 text-xs">
-                      Open AI Debugger
-                    </PrimaryButton>
-                  </Link>
-                ) : null}
-                <SecondaryButton
-                  type="button"
-                  onClick={closeDrawer}
-                  aria-label="Close"
-                >
-                  <X className="h-4 w-4" />
-                </SecondaryButton>
-              </div>
-            </div>
+      <SideDrawer
+        open={Boolean(selectedId)}
+        size="xl"
+        title="Trace detail"
+        subtitle={
+          detail
+            ? `${workflowLabel(detail.workflowName)} · ${detail.correlationId}`
+            : 'Loading…'
+        }
+        onClose={closeDrawer}
+        headerActions={
+          detail ? (
+            <Link
+              className="inline-flex"
+              to={`/admin/debugger?traceId=${detail.id}`}
+            >
+              <PrimaryButton type="button" className="!px-3 !py-2 text-xs">
+                Open AI Debugger
+              </PrimaryButton>
+            </Link>
+          ) : null
+        }
+      >
+        {!detail ? (
+          <p className="text-sm text-of-ink-muted">Loading trace…</p>
+        ) : (
+          <>
+            <Tabs
+              tabs={DETAIL_TABS}
+              value={detailTab}
+              onChange={setDetailTab}
+              ariaLabel="Trace detail sections"
+            />
 
-            <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-of-border px-5 py-2">
-              {tabs.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
-                    detailTab === tab.id
-                      ? 'bg-of-primary-soft text-of-primary'
-                      : 'text-of-ink-muted hover:bg-of-canvas'
-                  }`}
-                  onClick={() => setDetailTab(tab.id)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-              {!detail ? (
-                <p className="text-sm text-of-ink-muted">Loading trace…</p>
-              ) : null}
-
-              {detail && detailTab === 'overview' ? (
-                <dl className="grid gap-3 sm:grid-cols-2 text-sm">
-                  <div>
-                    <dt className="text-of-ink-muted">Status</dt>
-                    <dd className="font-medium text-of-ink">{detail.status}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-of-ink-muted">Workflow</dt>
-                    <dd>{detail.workflowName}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-of-ink-muted">Request</dt>
-                    <dd>{detail.request?.publicId ?? '—'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-of-ink-muted">Trace ID</dt>
-                    <dd className="break-all">{detail.id}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-of-ink-muted">Prompt version</dt>
-                    <dd>{detail.promptVersion ?? '—'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-of-ink-muted">Model configuration</dt>
-                    <dd>{detail.modelConfigVersion ?? '—'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-of-ink-muted">Duration</dt>
-                    <dd>{formatMs(detail.durationMs)}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-of-ink-muted">Time to first response</dt>
-                    <dd>{formatMs(detail.timeToFirstVisibleMs)}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-of-ink-muted">Agent</dt>
-                    <dd>{detail.agentName ?? '—'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-of-ink-muted">Execution type</dt>
-                    <dd>{detail.executionType ?? '—'}</dd>
-                  </div>
-                </dl>
-              ) : null}
-
-              {detail && detailTab === 'execution' ? (
-                <div className="grid gap-4 xl:grid-cols-5">
-                  <div className="xl:col-span-3 space-y-2">
-                    <p className="text-sm font-semibold text-of-ink">
-                      Execution spans
-                    </p>
-                    {waterfall.map((span) => (
-                      <button
-                        key={span.id}
-                        type="button"
-                        onClick={() => setSelectedSpanId(span.id)}
-                        className={`block w-full rounded-lg border px-3 py-2 text-left ${
-                          selectedSpanId === span.id
-                            ? 'border-of-primary bg-of-primary-soft/30'
-                            : 'border-of-border'
-                        }`}
-                      >
-                        <div className="mb-1 flex items-center justify-between gap-2">
-                          <span className="text-sm font-medium text-of-ink">
-                            {span.name}
-                          </span>
-                          <span className="text-xs text-of-ink-muted">
-                            {formatMs(span.durationMs)}
-                          </span>
-                        </div>
-                        <div className="relative h-2 rounded-full bg-of-canvas">
-                          <div
-                            className={`absolute top-0 h-2 rounded-full ${
-                              span.operationType === 'llm'
-                                ? 'bg-of-primary'
-                                : 'bg-of-ink-muted/50'
-                            }`}
-                            style={{
-                              left: `${span.leftPct}%`,
-                              width: `${span.widthPct}%`,
-                            }}
-                          />
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="xl:col-span-2">
-                    <p className="mb-2 text-sm font-semibold text-of-ink">
-                      Span detail
-                    </p>
-                    {selectedSpan ? (
-                      <dl className="space-y-2 text-sm">
-                        <div>
-                          <dt className="text-of-ink-muted">Name</dt>
-                          <dd className="font-medium text-of-ink">
-                            {selectedSpan.name}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-of-ink-muted">Type</dt>
-                          <dd>{selectedSpan.operationType}</dd>
-                        </div>
-                        <div>
-                          <dt className="text-of-ink-muted">Model</dt>
-                          <dd>{selectedSpan.model ?? '—'}</dd>
-                        </div>
-                        <div>
-                          <dt className="text-of-ink-muted">Prompt version</dt>
-                          <dd>{selectedSpan.promptVersion ?? '—'}</dd>
-                        </div>
-                        <div>
-                          <dt className="text-of-ink-muted">Duration</dt>
-                          <dd>{formatMs(selectedSpan.durationMs)}</dd>
-                        </div>
-                        <div>
-                          <dt className="text-of-ink-muted">Status</dt>
-                          <dd>
-                            {selectedSpan.status}
-                            {selectedSpan.retryAttempt > 0
-                              ? ` · retry ${selectedSpan.retryAttempt}`
-                              : ''}
-                          </dd>
-                        </div>
-                        {selectedSpan.errorSanitized ? (
-                          <div>
-                            <dt className="text-of-ink-muted">Error</dt>
-                            <dd className="text-rose-700">
-                              {selectedSpan.errorSanitized}
-                            </dd>
-                          </div>
-                        ) : null}
-                      </dl>
-                    ) : (
-                      <p className="text-sm text-of-ink-muted">Select a span.</p>
-                    )}
-                  </div>
+            <TabPanel id="overview" active={detailTab === 'overview'} className="pt-4">
+              <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                <div>
+                  <dt className="text-of-ink-muted">Status</dt>
+                  <dd className="mt-0.5">
+                    <Badge tone={aiStatusTone(detail.status)}>
+                      {aiStatusLabel(detail.status)}
+                    </Badge>
+                  </dd>
                 </div>
-              ) : null}
+                <div>
+                  <dt className="text-of-ink-muted">Workflow</dt>
+                  <dd className="mt-0.5 font-medium text-of-ink">
+                    {workflowLabel(detail.workflowName)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-of-ink-muted">Request</dt>
+                  <dd className="mt-0.5">{detail.request?.publicId ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-of-ink-muted">Trace ID</dt>
+                  <dd className="mt-0.5 break-all of-mono-id">{detail.id}</dd>
+                </div>
+                <div>
+                  <dt className="text-of-ink-muted">Prompt version</dt>
+                  <dd className="mt-0.5">{detail.promptVersion ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-of-ink-muted">Model configuration</dt>
+                  <dd className="mt-0.5">{detail.modelConfigVersion ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-of-ink-muted">Duration</dt>
+                  <dd className="mt-0.5">{formatDurationMs(detail.durationMs)}</dd>
+                </div>
+                <div>
+                  <dt className="text-of-ink-muted">Time to first response</dt>
+                  <dd className="mt-0.5">
+                    {formatDurationMs(detail.timeToFirstVisibleMs)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-of-ink-muted">Agent</dt>
+                  <dd className="mt-0.5">{agentLabel(detail.agentName)}</dd>
+                </div>
+                <div>
+                  <dt className="text-of-ink-muted">Execution type</dt>
+                  <dd className="mt-0.5">
+                    <Badge tone={executionTypeTone(detail.executionType)}>
+                      {executionTypeLabel(detail.executionType)}
+                    </Badge>
+                  </dd>
+                </div>
+              </dl>
+            </TabPanel>
 
-              {detail && detailTab === 'usage' ? (
-                <dl className="grid gap-3 sm:grid-cols-2 text-sm">
-                  <div>
-                    <dt className="text-of-ink-muted">LLM calls</dt>
-                    <dd>{detail.llmCallCount}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-of-ink-muted">Input tokens</dt>
-                    <dd>{detail.inputTokens}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-of-ink-muted">Output tokens</dt>
-                    <dd>{detail.outputTokens}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-of-ink-muted">Cached input tokens</dt>
-                    <dd>{detail.cachedInputTokens}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-of-ink-muted">Estimated CAD cost</dt>
-                    <dd>{formatCad(detail.estimatedCostCad)}</dd>
-                  </div>
+            <TabPanel id="execution" active={detailTab === 'execution'} className="pt-4">
+              <div className="grid gap-4 xl:grid-cols-5">
+                <div className="space-y-2 xl:col-span-3">
+                  <p className="m-0 text-sm font-semibold text-of-ink">
+                    Execution spans
+                  </p>
+                  {waterfall.map((span) => (
+                    <button
+                      key={span.id}
+                      type="button"
+                      onClick={() => setSelectedSpanId(span.id)}
+                      className={`block w-full rounded-lg border px-3 py-2 text-left ${
+                        selectedSpanId === span.id
+                          ? 'border-of-primary bg-of-primary-soft/30'
+                          : 'border-of-border'
+                      }`}
+                    >
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-of-ink">
+                          {span.name}
+                        </span>
+                        <span className="text-xs text-of-ink-muted">
+                          {formatDurationMs(span.durationMs)}
+                        </span>
+                      </div>
+                      <div className="relative h-2 rounded-full bg-of-canvas">
+                        <div
+                          className={`absolute top-0 h-2 rounded-full ${
+                            span.operationType === 'llm'
+                              ? 'bg-of-primary'
+                              : 'bg-of-ink-muted/50'
+                          }`}
+                          style={{
+                            left: `${span.leftPct}%`,
+                            width: `${span.widthPct}%`,
+                          }}
+                        />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                <div className="xl:col-span-2">
+                  <p className="mb-2 m-0 text-sm font-semibold text-of-ink">
+                    Span detail
+                  </p>
                   {selectedSpan ? (
-                    <>
+                    <dl className="space-y-2 text-sm">
                       <div>
-                        <dt className="text-of-ink-muted">Selected span tokens</dt>
-                        <dd>
-                          in {selectedSpan.inputTokens} / out{' '}
-                          {selectedSpan.outputTokens} / cached{' '}
-                          {selectedSpan.cachedInputTokens}
-                          {selectedSpan.reasoningTokens
-                            ? ` / reasoning ${selectedSpan.reasoningTokens}`
-                            : ''}
+                        <dt className="text-of-ink-muted">Name</dt>
+                        <dd className="font-medium text-of-ink">
+                          {selectedSpan.name}
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-of-ink-muted">Selected span CAD</dt>
-                        <dd>{formatCad(selectedSpan.estimatedCostCad)}</dd>
+                        <dt className="text-of-ink-muted">Type</dt>
+                        <dd>{selectedSpan.operationType}</dd>
                       </div>
-                    </>
-                  ) : null}
-                </dl>
-              ) : null}
-
-              {detail && detailTab === 'validation' ? (
-                <div className="space-y-3 text-sm">
-                  <div>
-                    <p className="text-of-ink-muted">Error category</p>
-                    <p className="font-medium text-of-ink">
-                      {detail.errorCategory ?? 'None'}
-                    </p>
-                  </div>
-                  {detail.spans.some((span) => span.errorSanitized) ? (
-                    <div className="space-y-2">
-                      <p className="font-semibold text-of-ink">
-                        Span validation / errors
-                      </p>
-                      {detail.spans
-                        .filter((span) => span.errorSanitized)
-                        .map((span) => (
-                          <div
-                            key={span.id}
-                            className="rounded-lg border border-of-border bg-of-canvas px-3 py-2"
-                          >
-                            <p className="font-medium text-of-ink">{span.name}</p>
-                            <p className="mt-1 text-rose-700">
-                              {span.errorSanitized}
-                            </p>
-                          </div>
-                        ))}
-                    </div>
+                      <div>
+                        <dt className="text-of-ink-muted">Model</dt>
+                        <dd>{selectedSpan.model ?? '—'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-of-ink-muted">Prompt version</dt>
+                        <dd>{selectedSpan.promptVersion ?? '—'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-of-ink-muted">Duration</dt>
+                        <dd>{formatDurationMs(selectedSpan.durationMs)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-of-ink-muted">Status</dt>
+                        <dd>
+                          <Badge tone={aiStatusTone(selectedSpan.status)}>
+                            {aiStatusLabel(selectedSpan.status)}
+                          </Badge>
+                          {selectedSpan.retryAttempt > 0
+                            ? ` · retry ${selectedSpan.retryAttempt}`
+                            : ''}
+                        </dd>
+                      </div>
+                      {selectedSpan.errorSanitized ? (
+                        <div>
+                          <dt className="text-of-ink-muted">Error</dt>
+                          <dd className="text-of-danger">
+                            {selectedSpan.errorSanitized}
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
                   ) : (
-                    <p className="text-of-ink-muted">
-                      No validation diagnostics recorded for this trace.
-                    </p>
+                    <p className="text-sm text-of-ink-muted">Select a span.</p>
                   )}
                 </div>
-              ) : null}
-            </div>
-          </aside>
-        </div>
-      ) : null}
+              </div>
+            </TabPanel>
+
+            <TabPanel id="usage" active={detailTab === 'usage'} className="pt-4">
+              <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                <div>
+                  <dt className="text-of-ink-muted">LLM calls</dt>
+                  <dd>{detail.llmCallCount}</dd>
+                </div>
+                <div>
+                  <dt className="text-of-ink-muted">Input tokens</dt>
+                  <dd>{detail.inputTokens}</dd>
+                </div>
+                <div>
+                  <dt className="text-of-ink-muted">Output tokens</dt>
+                  <dd>{detail.outputTokens}</dd>
+                </div>
+                <div>
+                  <dt className="text-of-ink-muted">Cached input tokens</dt>
+                  <dd>{detail.cachedInputTokens}</dd>
+                </div>
+                <div>
+                  <dt className="text-of-ink-muted">Estimated CAD cost</dt>
+                  <dd>{formatCad(detail.estimatedCostCad)}</dd>
+                </div>
+                {selectedSpan ? (
+                  <>
+                    <div>
+                      <dt className="text-of-ink-muted">Selected span tokens</dt>
+                      <dd>
+                        in {selectedSpan.inputTokens} / out{' '}
+                        {selectedSpan.outputTokens} / cached{' '}
+                        {selectedSpan.cachedInputTokens}
+                        {selectedSpan.reasoningTokens
+                          ? ` / reasoning ${selectedSpan.reasoningTokens}`
+                          : ''}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-of-ink-muted">Selected span CAD</dt>
+                      <dd>{formatCad(selectedSpan.estimatedCostCad)}</dd>
+                    </div>
+                  </>
+                ) : null}
+              </dl>
+            </TabPanel>
+
+            <TabPanel
+              id="validation"
+              active={detailTab === 'validation'}
+              className="pt-4"
+            >
+              <div className="space-y-3 text-sm">
+                <div>
+                  <p className="m-0 text-of-ink-muted">Error category</p>
+                  <p className="mt-1 m-0 font-medium text-of-ink">
+                    {detail.errorCategory ?? 'None'}
+                  </p>
+                </div>
+                {detail.spans.some((span) => span.errorSanitized) ? (
+                  <div className="space-y-2">
+                    <p className="m-0 font-semibold text-of-ink">
+                      Span validation / errors
+                    </p>
+                    {detail.spans
+                      .filter((span) => span.errorSanitized)
+                      .map((span) => (
+                        <div
+                          key={span.id}
+                          className="rounded-lg border border-of-border bg-of-canvas px-3 py-2"
+                        >
+                          <p className="m-0 font-medium text-of-ink">{span.name}</p>
+                          <p className="mt-1 m-0 text-of-danger">
+                            {span.errorSanitized}
+                          </p>
+                        </div>
+                      ))}
+                  </div>
+                ) : (
+                  <p className="m-0 text-of-ink-muted">
+                    No validation diagnostics recorded for this trace.
+                  </p>
+                )}
+              </div>
+            </TabPanel>
+          </>
+        )}
+      </SideDrawer>
     </div>
   )
 }

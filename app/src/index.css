@@ -24,6 +24,16 @@
   --color-of-ai-soft: #f0fdfa;
   --color-of-ai-border: #99f6e4;
 
+  --color-of-danger: #be123c;
+  --color-of-danger-hover: #9f1239;
+  --color-of-danger-soft: #fff1f2;
+  --color-of-danger-border: #fecdd3;
+
+  --color-of-success: #047857;
+  --color-of-success-soft: #ecfdf5;
+  --color-of-warning: #b45309;
+  --color-of-warning-soft: #fffbeb;
+
   --shadow-of-panel: 0 10px 30px -18px rgb(15 23 42 / 0.16);
 }
 
@@ -65,5 +75,104 @@
   :focus-visible {
     outline: 2px solid var(--color-of-primary);
     outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .of-page {
+    width: 100%;
+    max-width: none;
+  }
+
+  /* Typography hierarchy — page → section → record → body → meta */
+  .of-page-title {
+    font-size: 1.75rem;
+    line-height: 1.25;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--color-of-ink);
+  }
+
+  .of-section-title {
+    font-size: 1.25rem;
+    line-height: 1.3;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--color-of-ink);
+  }
+
+  .of-subsection-title {
+    font-size: 1.0625rem;
+    line-height: 1.35;
+    font-weight: 500;
+    color: var(--color-of-ink);
+  }
+
+  .of-record-title {
+    font-size: 0.9375rem;
+    line-height: 1.35;
+    font-weight: 500;
+    color: var(--color-of-ink);
+  }
+
+  .of-body {
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--color-of-ink-secondary);
+  }
+
+  .of-meta {
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--color-of-ink-muted);
+  }
+
+  .of-table {
+    width: 100%;
+    min-width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: 0.875rem;
+    line-height: 1.35;
+  }
+
+  .of-table thead {
+    border-bottom: 1px solid var(--color-of-border);
+    color: var(--color-of-ink-muted);
+  }
+
+  .of-table th {
+    padding: 0.5rem 0.625rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+
+  .of-table td {
+    padding: 0.625rem;
+    vertical-align: top;
+    border-bottom: 1px solid color-mix(in srgb, var(--color-of-border) 70%, transparent);
+  }
+
+  .of-table tbody tr:hover {
+    background: color-mix(in srgb, var(--color-of-canvas) 70%, transparent);
+  }
+
+  .of-mono-id {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .of-readonly {
+    white-space: pre-wrap;
+    word-break: break-word;
+    border-radius: 0.5rem;
+    border: 1px solid var(--color-of-border);
+    background: var(--color-of-canvas);
+    padding: 0.75rem 0.875rem;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--color-of-ink);
   }
 }

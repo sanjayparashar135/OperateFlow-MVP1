@@ -1,6 +1,6 @@
 import { useEffect, useId } from 'react'
 import type { ReactNode } from 'react'
-import { PrimaryButton, SecondaryButton } from './Field'
+import { DangerButton, PrimaryButton, SecondaryButton } from './Field'
 
 interface ConfirmDialogProps {
   open: boolean
@@ -78,18 +78,15 @@ export function ConfirmDialog({
           >
             {cancelLabel}
           </SecondaryButton>
-          <PrimaryButton
-            type="button"
-            disabled={busy}
-            onClick={onConfirm}
-            className={
-              destructive
-                ? '!bg-rose-700 hover:!bg-rose-800 focus:ring-rose-700/20'
-                : undefined
-            }
-          >
-            {busy ? 'Working…' : confirmLabel}
-          </PrimaryButton>
+          {destructive ? (
+            <DangerButton type="button" disabled={busy} onClick={onConfirm}>
+              {busy ? 'Working…' : confirmLabel}
+            </DangerButton>
+          ) : (
+            <PrimaryButton type="button" disabled={busy} onClick={onConfirm}>
+              {busy ? 'Working…' : confirmLabel}
+            </PrimaryButton>
+          )}
         </div>
       </div>
     </div>

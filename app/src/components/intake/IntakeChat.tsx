@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { Sparkles } from 'lucide-react'
 import { renderSafeMarkdown } from '../../lib/safeMarkdown'
 import type { ResponseOptionGroup } from '../../lib/sse'
 import { PrimaryButton, SecondaryButton, TextTextarea } from '../ui/Field'
@@ -17,17 +16,17 @@ export interface ChatMessage {
 
 const STARTER_ACTIONS = [
   {
-    label: 'Describe a business need',
+    label: 'New system integration',
     message:
       'We need employee information from Workday synchronized with Oracle HCM every night.',
   },
   {
-    label: 'Enhance an existing integration',
+    label: 'Enhance an existing flow',
     message:
       'We need to enhance an existing integration. I will describe the business change.',
   },
   {
-    label: 'File transfer requirement',
+    label: 'Scheduled file transfer',
     message:
       'We need to transfer files between two systems on a regular schedule.',
   },
@@ -51,7 +50,7 @@ interface IntakeChatProps {
 }
 
 const WELCOME =
-  "Hi! I'm your OperateFlow Intake Assistant. What would you like the team to work on?"
+  "Welcome. I help gather the business requirements needed for architectural assessment. What would you like the team to work on?"
 
 function MessageBody({ content }: { content: string }) {
   return renderSafeMarkdown(content)
@@ -159,37 +158,28 @@ export function IntakeChat({
   const hasSelection = Object.values(selected).some((ids) => ids.length > 0)
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-of-border bg-of-surface shadow-of-panel">
-      <div className="shrink-0 border-b border-of-border px-4 py-3">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-of-ai-soft text-of-ai">
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-of-ink">
-              AI Intake Assistant
-            </p>
-          </div>
-        </div>
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-of-border bg-of-surface shadow-of-panel">
+      <div className="shrink-0 border-b border-of-border px-4 py-2.5">
+        <p className="m-0 text-sm font-semibold text-of-ink">Intake Assistant</p>
         {aiConfigured === false ? (
-          <p className="mt-2 text-xs text-amber-700">
+          <p className="mt-1 text-xs text-amber-700">
             OpenAI is not configured. You can still complete requirements manually.
           </p>
         ) : null}
       </div>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
-        <div className="mr-auto max-w-[92%] rounded-2xl bg-of-ai-soft px-3.5 py-2.5 text-sm leading-relaxed text-of-ink">
+        <div className="mr-auto max-w-[min(92%,36rem)] rounded-2xl bg-of-canvas px-3.5 py-2.5 text-sm leading-relaxed text-of-ink">
           <MessageBody content={WELCOME} />
         </div>
 
         {messages.length === 0 ? (
-          <div className="flex flex-wrap gap-2 pt-1">
+          <div className="flex flex-wrap gap-2">
             {STARTER_ACTIONS.map((action) => (
               <SecondaryButton
                 key={action.label}
                 type="button"
-                className="!px-3 !py-2 text-xs"
+                className="!px-3 !py-1.5 text-xs"
                 disabled={sending || disabled}
                 onClick={() => void onSend(action.message)}
               >
@@ -202,7 +192,7 @@ export function IntakeChat({
         {messages.map((message) => (
           <div key={message.id} className="space-y-2">
             <div
-              className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
+              className={`max-w-[min(92%,36rem)] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
                 message.role === 'USER'
                   ? 'ml-auto bg-of-primary text-white'
                   : 'mr-auto bg-of-canvas text-of-ink'
@@ -320,12 +310,17 @@ export function IntakeChat({
         {showProcessing ? (
           <div className="mr-auto inline-flex items-center gap-2 rounded-2xl bg-of-canvas px-3.5 py-2.5 text-sm text-of-ink-muted">
             <span className="inline-flex gap-1" aria-hidden="true">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-of-ai" />
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-of-ai [animation-delay:120ms]" />
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-of-ai [animation-delay:240ms]" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-of-ink-muted" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-of-ink-muted [animation-delay:120ms]" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-of-ink-muted [animation-delay:240ms]" />
             </span>
-            Analyzing your message…
+            Understanding your requirements…
           </div>
+        ) : null}
+        {streaming ? (
+          <p className="mr-auto text-xs font-medium text-of-ink-muted">
+            Assistant is responding…
+          </p>
         ) : null}
         <div ref={bottomRef} />
       </div>
@@ -355,9 +350,9 @@ export function IntakeChat({
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
-          placeholder="Tell me what you need..."
+          placeholder="Describe the business need…"
           disabled={sending || disabled}
-          className="min-h-[5.5rem] max-h-40 resize-y"
+          className="min-h-[5rem] max-h-40 resize-y"
           rows={3}
         />
         <div className="mt-3 flex items-center justify-between gap-3">

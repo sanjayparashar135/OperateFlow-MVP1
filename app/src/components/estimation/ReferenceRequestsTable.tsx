@@ -1,3 +1,5 @@
+import { formatHoursLabel } from '../../lib/format'
+
 export interface ReferenceRequestRow {
   issueKey: string
   title: string | null
@@ -53,7 +55,7 @@ export function ReferenceRequestsTable({
                 {ref.title ?? '—'}
               </td>
               <td className="px-3 py-2.5 text-right align-top font-medium tabular-nums text-of-ink">
-                {ref.totalHours == null ? '—' : `${ref.totalHours}h`}
+                {formatHoursLabel(ref.totalHours)}
               </td>
             </tr>
           ))}

@@ -30,8 +30,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
     name: 'Alex Requester',
     role: 'REQUESTER',
     title: 'Requester',
-    description:
-      'Create and resume private OIC/OMFT intake drafts for integration projects.',
+    description: 'Describe business needs and submit requests.',
     canAccessObservability: false,
   },
   {
@@ -40,8 +39,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
     name: 'Sam Architect',
     role: 'SOLUTION_ARCHITECT',
     title: 'Solution Architect',
-    description:
-      'Assess submitted flows and finalize delivery estimates.',
+    description: 'Assess requirements and approve effort.',
     canAccessObservability: false,
   },
   {
@@ -50,8 +48,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
     name: 'Jordan Manager',
     role: 'PROJECT_MANAGER',
     title: 'Project Manager',
-    description:
-      'Coordinate project delivery status across intake and architecture.',
+    description: 'Review requests and delivery readiness.',
     canAccessObservability: false,
   },
   {
@@ -60,8 +57,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
     name: 'Casey Lead',
     role: 'DEVELOPMENT_LEAD',
     title: 'Development Lead',
-    description:
-      'Oversee delivery progress across submitted requests and estimation work.',
+    description: 'Review approved integration work.',
     canAccessObservability: false,
   },
   {
@@ -70,8 +66,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
     name: 'Riley Developer',
     role: 'DEVELOPER',
     title: 'Developer',
-    description:
-      'Delivery engineer persona for upcoming workbench capabilities.',
+    description: 'Access integration requirements.',
     canAccessObservability: false,
   },
   {
@@ -80,8 +75,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
     name: 'Morgan Admin',
     role: 'ADMINISTRATOR',
     title: 'OperateFlow Administrator',
-    description:
-      'Manage AI observability, evaluations, prompts, configuration, templates, and system health.',
+    description: 'Manage AI operations and configuration.',
     canAccessObservability: true,
   },
 ]

@@ -703,41 +703,37 @@ export function IntakePage() {
     <div className="flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-of-ink">
-            Intelligent Intake
-            {publicId ? (
-              <span className="font-normal text-of-ink-muted">
-                {' '}
-                · {publicId}
-              </span>
-            ) : null}
-          </p>
+          {publicId ? (
+            <p className="of-meta m-0 truncate">
+              <span className="of-mono-id">{publicId}</span>
+            </p>
+          ) : (
+            <p className="of-meta m-0">New request</p>
+          )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg border border-of-border p-0.5 lg:hidden">
-            <button
-              type="button"
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
-                mobilePane === 'conversation'
-                  ? 'bg-of-primary text-white'
-                  : 'text-of-ink-muted'
-              }`}
-              onClick={() => setMobilePane('conversation')}
-            >
-              Conversation
-            </button>
-            <button
-              type="button"
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
-                mobilePane === 'summary'
-                  ? 'bg-of-primary text-white'
-                  : 'text-of-ink-muted'
-              }`}
-              onClick={() => setMobilePane('summary')}
-            >
-              Summary
-            </button>
-          </div>
+        <div className="flex rounded-lg border border-of-border p-0.5 lg:hidden">
+          <button
+            type="button"
+            className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
+              mobilePane === 'conversation'
+                ? 'bg-of-primary text-white'
+                : 'text-of-ink-muted'
+            }`}
+            onClick={() => setMobilePane('conversation')}
+          >
+            Conversation
+          </button>
+          <button
+            type="button"
+            className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
+              mobilePane === 'summary'
+                ? 'bg-of-primary text-white'
+                : 'text-of-ink-muted'
+            }`}
+            onClick={() => setMobilePane('summary')}
+          >
+            Summary
+          </button>
         </div>
       </div>
 

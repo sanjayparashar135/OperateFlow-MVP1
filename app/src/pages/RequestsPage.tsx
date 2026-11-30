@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ClipboardList, Plus } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader'
@@ -11,7 +11,18 @@ import {
   TextSelect,
 } from '../components/ui/Field'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
+import { OverflowMenu } from '../components/ui/OverflowMenu'
 import { apiRequest, ApiError } from '../lib/api'
+import {
+  formatDateTime,
+  formatGoLiveDisplay,
+  formatHoursLabel,
+} from '../lib/format'
+import {
+  formatDraftProgress,
+  formatRequestType,
+  formatTechnology,
+} from '../lib/intake-display'
 import {
   projectStatusLabel,
   projectStatusTone,
@@ -29,9 +40,34 @@ interface RequestListItem {
   submittedAt?: string | null
   totalEstimatedHours?: number | null
   projectValues: Record<string, unknown>
-  flows: Array<{ platform: string; name: string }>
+  flows: Array<{
+    platform: string
+    name: string
+    requestType: string
+    values?: Record<string, unknown>
+    indicativeEstimationSnapshot?: { averageTotal?: number } | null
+    assessment?: { aiSuggestedTotal?: number | null } | null
+  }>
   serviceNowRecord?: { snowNumber: string } | null
-  jiraRecords?: Array<{ issueKey: string }>
+  jiraRecords?: Array<{ issueKey: string; estimatedEffortHours?: number | null }>
+}
+
+type SortKey = 'updated' | 'title' | 'status' | 'goLive' | 'effort'
+
+function suggestedHours(item: RequestListItem): number | null {
+  let total = 0
+  let found = false
+  for (const flow of item.flows) {
+    const value =
+      flow.assessment?.aiSuggestedTotal ??
+      flow.indicativeEstimationSnapshot?.averageTotal ??
+      null
+    if (value != null) {
+      total += value
+      found = true
+    }
+  }
+  return found ? total : null
 }
 
 export function RequestsPage() {
@@ -41,6 +77,7 @@ export function RequestsPage() {
   const [q, setQ] = useState('')
   const [platform, setPlatform] = useState('')
   const [status, setStatus] = useState('')
+  const [sortKey, setSortKey] = useState<SortKey>('updated')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [discardId, setDiscardId] = useState<string | null>(null)
@@ -74,6 +111,32 @@ export function RequestsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, platform, status])
 
+  const sorted = useMemo(() => {
+    const copy = [...requests]
+    copy.sort((a, b) => {
+      if (sortKey === 'title') {
+        return String(a.projectValues.projectName ?? '').localeCompare(
+          String(b.projectValues.projectName ?? ''),
+        )
+      }
+      if (sortKey === 'status') {
+        return a.status.localeCompare(b.status)
+      }
+      if (sortKey === 'goLive') {
+        return String(a.projectValues.expectedGoLiveDate ?? '').localeCompare(
+          String(b.projectValues.expectedGoLiveDate ?? ''),
+        )
+      }
+      if (sortKey === 'effort') {
+        const aHours = a.totalEstimatedHours ?? suggestedHours(a) ?? -1
+        const bHours = b.totalEstimatedHours ?? suggestedHours(b) ?? -1
+        return bHours - aHours
+      }
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    })
+    return copy
+  }, [requests, sortKey])
+
   async function discardDraft(id: string) {
     if (busyId) return
     setBusyId(id)
@@ -94,12 +157,9 @@ export function RequestsPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="of-page space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <PageHeader
-          title="Requests"
-          description="Browse your integration requests, resume drafts, and review submitted work."
-        />
+        <PageHeader description="Browse integration requests, resume drafts, and review submitted work." />
         {canCreate ? (
           <PrimaryButton type="button" onClick={() => navigate('/intake')}>
             <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
@@ -137,26 +197,44 @@ export function RequestsPage() {
             <option value="PARTIALLY_ESTIMATED">Partially Estimated</option>
             <option value="ESTIMATION_COMPLETE">Estimation Complete</option>
           </TextSelect>
+          <TextSelect
+            value={sortKey}
+            onChange={(event) => setSortKey(event.target.value as SortKey)}
+            className="max-w-[12rem]"
+            aria-label="Sort requests"
+          >
+            <option value="updated">Sort: Last updated</option>
+            <option value="title">Sort: Title</option>
+            <option value="status">Sort: Status</option>
+            <option value="goLive">Sort: Go-live</option>
+            <option value="effort">Sort: Effort</option>
+          </TextSelect>
         </div>
 
+        {discardFeedback ? (
+          <p className="mb-3 text-sm text-emerald-700" role="status">
+            {discardFeedback}
+          </p>
+        ) : null}
         {loading ? (
           <p className="text-sm text-of-ink-muted">Loading requests…</p>
         ) : null}
         {error ? (
-          <p className="text-sm text-rose-700" role="alert">
+          <p className="text-sm text-of-danger" role="alert">
             {error}
           </p>
         ) : null}
 
-        {!loading && !error && requests.length === 0 ? (
+        {!loading && !error && sorted.length === 0 ? (
           <EmptyState
             icon={ClipboardList}
             title="No requests yet"
             description={
               canCreate
-                ? 'Create a new request to capture OIC or OMFT integration requirements.'
+                ? 'Create a new request to capture integration requirements.'
                 : 'Requests you are authorized to view will appear here.'
             }
+            compact
             action={
               canCreate ? (
                 <PrimaryButton type="button" onClick={() => navigate('/intake')}>
@@ -167,108 +245,140 @@ export function RequestsPage() {
           />
         ) : null}
 
-        {!loading && requests.length > 0 ? (
+        {!loading && sorted.length > 0 ? (
           <div className="overflow-x-auto">
-            <table className="min-w-full text-left text-sm">
-              <thead className="border-b border-of-border text-of-ink-muted">
+            <table className="of-table">
+              <thead>
                 <tr>
-                  <th className="px-2 py-2 font-medium">Request</th>
-                  <th className="px-2 py-2 font-medium">Status</th>
-                  <th className="px-2 py-2 font-medium">ServiceNow</th>
-                  <th className="px-2 py-2 font-medium">Jira</th>
-                  <th className="px-2 py-2 font-medium">Estimate</th>
-                  <th className="px-2 py-2 font-medium">Updated</th>
-                  <th className="px-2 py-2 font-medium">Actions</th>
+                  <th>Request</th>
+                  <th>Technology / Type</th>
+                  <th>Status</th>
+                  <th>Effort</th>
+                  <th>Go-live</th>
+                  <th>Updated</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {requests.map((item) => {
+                {sorted.map((item) => {
                   const isDraft = item.status === 'DRAFT'
+                  const draftProgress = isDraft
+                    ? formatDraftProgress({
+                        projectValues: item.projectValues,
+                        flows: item.flows,
+                      })
+                    : null
+                  const platforms = [
+                    ...new Set(item.flows.map((flow) => flow.platform)),
+                  ]
+                    .map((value) => formatTechnology(value))
+                    .join(', ')
+                  const types = [
+                    ...new Set(item.flows.map((flow) => flow.requestType)),
+                  ]
+                    .map((value) => formatRequestType(value))
+                    .join(', ')
+                  const effort =
+                    item.totalEstimatedHours != null
+                      ? `Approved ${formatHoursLabel(item.totalEstimatedHours)}`
+                      : suggestedHours(item) != null
+                        ? `Suggested ${formatHoursLabel(suggestedHours(item))}`
+                        : '—'
+                  const menuItems = []
+                  if (isDraft && canCreate) {
+                    menuItems.push({
+                      id: 'resume',
+                      label: 'Resume intake',
+                      onSelect: () => navigate(`/intake/${item.id}`),
+                    })
+                    menuItems.push({
+                      id: 'discard',
+                      label: 'Discard draft',
+                      destructive: true,
+                      onSelect: () => setDiscardId(item.id),
+                    })
+                  } else {
+                    menuItems.push({
+                      id: 'view',
+                      label: 'View request',
+                      onSelect: () => navigate(`/requests/${item.id}`),
+                    })
+                  }
+                  if (item.serviceNowRecord) {
+                    menuItems.push({
+                      id: 'sn',
+                      label: `Open ${item.serviceNowRecord.snowNumber}`,
+                      onSelect: () =>
+                        void drawer.openRecord(
+                          'servicenow',
+                          item.serviceNowRecord!.snowNumber,
+                        ),
+                    })
+                  }
+                  for (const jira of item.jiraRecords ?? []) {
+                    menuItems.push({
+                      id: `jira-${jira.issueKey}`,
+                      label: `Open ${jira.issueKey}`,
+                      onSelect: () =>
+                        void drawer.openRecord('jira', jira.issueKey),
+                    })
+                  }
+
                   return (
-                    <tr key={item.id} className="border-b border-of-border/70">
-                      <td className="px-2 py-3">
+                    <tr key={item.id}>
+                      <td>
                         <Link
                           to={`/requests/${item.id}`}
                           className="font-medium text-of-primary"
                         >
-                          {String(item.projectValues.projectName ?? 'Untitled project')}
+                          {String(
+                            item.projectValues.projectName ?? 'Untitled project',
+                          )}
                         </Link>
                         <span className="mt-1 block text-xs text-of-ink-muted">
-                          {item.publicId} · {item.flows.length} flow(s)
-                          {isDraft ? ` · ${item.completenessPercent}%` : ''}
+                          <span className="of-mono-id">{item.publicId}</span>
+                          {item.serviceNowRecord
+                            ? ` · ${item.serviceNowRecord.snowNumber}`
+                            : ''}
+                          {item.jiraRecords && item.jiraRecords.length > 0
+                            ? ` · ${item.jiraRecords.map((j) => j.issueKey).join(', ')}`
+                            : ''}
+                          {draftProgress ? ` · ${draftProgress}` : ''}
                         </span>
                       </td>
-                      <td className="px-2 py-3">
+                      <td className="text-of-ink-secondary">
+                        <span className="block text-sm">{platforms || '—'}</span>
+                        <span className="mt-0.5 block text-xs text-of-ink-muted">
+                          {types || '—'}
+                        </span>
+                      </td>
+                      <td>
                         <Badge tone={projectStatusTone(item.status)}>
-                          {projectStatusLabel(item.status)}
+                          {isDraft && draftProgress === 'Not started'
+                            ? 'Not started'
+                            : projectStatusLabel(item.status)}
                         </Badge>
                       </td>
-                      <td className="px-2 py-3">
-                        {item.serviceNowRecord ? (
-                          <button
-                            type="button"
-                            className="font-medium text-of-primary hover:underline"
-                            onClick={() =>
-                              void drawer.openRecord(
-                                'servicenow',
-                                item.serviceNowRecord!.snowNumber,
-                              )
-                            }
-                          >
-                            {item.serviceNowRecord.snowNumber}
-                          </button>
-                        ) : (
-                          <span className="text-of-ink-muted">—</span>
+                      <td className="whitespace-nowrap text-of-ink-secondary">
+                        {effort}
+                      </td>
+                      <td className="whitespace-nowrap text-of-ink-secondary">
+                        {formatGoLiveDisplay(
+                          item.projectValues.expectedGoLiveDate,
                         )}
                       </td>
-                      <td className="px-2 py-3">
-                        {item.jiraRecords && item.jiraRecords.length > 0 ? (
-                          <div className="flex flex-wrap gap-2">
-                            {item.jiraRecords.map((jira) => (
-                              <button
-                                key={jira.issueKey}
-                                type="button"
-                                className="font-medium text-of-primary hover:underline"
-                                onClick={() =>
-                                  void drawer.openRecord('jira', jira.issueKey)
-                                }
-                              >
-                                {jira.issueKey}
-                              </button>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-of-ink-muted">—</span>
-                        )}
+                      <td className="whitespace-nowrap text-of-ink-muted">
+                        {formatDateTime(item.updatedAt)}
                       </td>
-                      <td className="px-2 py-3 text-of-ink-secondary">
-                        {item.totalEstimatedHours != null
-                          ? `${item.totalEstimatedHours}h`
-                          : '—'}
-                      </td>
-                      <td className="px-2 py-3 text-of-ink-muted">
-                        {new Date(item.updatedAt).toLocaleString()}
-                      </td>
-                      <td className="px-2 py-3">
-                        <div className="flex flex-wrap gap-2">
-                          {isDraft ? (
-                            <>
-                              <Link
-                                to={`/intake/${item.id}`}
-                                className="text-sm font-medium text-of-primary hover:underline"
-                              >
-                                Resume
-                              </Link>
-                              {canCreate ? (
-                                <button
-                                  type="button"
-                                  className="text-sm font-medium text-rose-700 hover:underline"
-                                  onClick={() => setDiscardId(item.id)}
-                                >
-                                  Discard
-                                </button>
-                              ) : null}
-                            </>
+                      <td className="text-right">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {isDraft && canCreate ? (
+                            <Link
+                              to={`/intake/${item.id}`}
+                              className="text-sm font-medium text-of-primary hover:underline"
+                            >
+                              Resume
+                            </Link>
                           ) : (
                             <Link
                               to={`/requests/${item.id}`}
@@ -277,6 +387,7 @@ export function RequestsPage() {
                               View
                             </Link>
                           )}
+                          <OverflowMenu items={menuItems} />
                         </div>
                       </td>
                     </tr>
@@ -286,12 +397,6 @@ export function RequestsPage() {
             </table>
           </div>
         ) : null}
-
-        {discardFeedback ? (
-          <p className="mt-4 text-sm text-of-ink-secondary" role="status">
-            {discardFeedback}
-          </p>
-        ) : null}
       </Panel>
 
       <ConfirmDialog
@@ -300,18 +405,15 @@ export function RequestsPage() {
         message={
           <div className="space-y-2">
             <p>
-              This draft and its conversation will be permanently deleted.
+              This permanently removes the draft and its intake conversation.
             </p>
             {discardTarget ? (
-              <p>
-                Selected request:{' '}
-                <span className="font-medium text-of-ink">
-                  {discardTarget.publicId}
-                  {typeof discardTarget.projectValues.projectName === 'string' &&
-                  discardTarget.projectValues.projectName.trim()
-                    ? ` · ${discardTarget.projectValues.projectName}`
-                    : ''}
-                </span>
+              <p className="text-sm text-of-ink-muted">
+                <span className="of-mono-id">{discardTarget.publicId}</span>
+                {typeof discardTarget.projectValues.projectName === 'string' &&
+                discardTarget.projectValues.projectName.trim()
+                  ? ` · ${discardTarget.projectValues.projectName}`
+                  : ''}
               </p>
             ) : null}
           </div>
@@ -334,6 +436,7 @@ export function RequestsPage() {
         loading={drawer.loading}
         error={drawer.error}
         label={drawer.label}
+        simulated={drawer.simulated}
         record={drawer.record}
         onClose={drawer.close}
       />

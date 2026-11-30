@@ -45,5 +45,8 @@ tmp/
 temp/
 *.local
 
+# Local browser validation screenshots (keep out of Git)
+scripts/artifacts/
+
 # Local demo database backups (Build 8 cleanup)
 backups/

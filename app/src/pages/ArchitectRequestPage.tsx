@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
-import { Sparkles } from 'lucide-react'
 import { Badge } from '../components/ui/Badge'
 import { Panel, PanelHeader } from '../components/ui/Panel'
 import {
   PrimaryButton,
+  ReadOnlyText,
   SecondaryButton,
   TextInput,
   TextSelect,
@@ -15,11 +15,17 @@ import {
   ReferenceRequestsTable,
   type ReferenceRequestRow,
 } from '../components/estimation/ReferenceRequestsTable'
+import { IntakeConversationViewer } from '../components/intake/IntakeConversationViewer'
 import { describeSuggestionBasis } from '../lib/estimation-copy'
 import { IntegrationRecordDrawer } from '../components/integrations/IntegrationRecordDrawer'
 import { useIntegrationDrawer } from '../hooks/useIntegrationDrawer'
 import { useAuth } from '../context/AuthContext'
 import { apiRequest, ApiError } from '../lib/api'
+import {
+  formatDateTime,
+  formatHours,
+  formatHoursLabel,
+} from '../lib/format'
 import {
   formatIntakeValue,
   formatRequestType,
@@ -210,14 +216,8 @@ function asSnapshot(value: unknown): HistoricalSnapshot | null {
   return value as HistoricalSnapshot
 }
 
-function formatHours(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(value)) return '—'
-  return String(value)
-}
-
-function formatHoursLabel(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(value)) return '—'
-  return `${value}h`
+function formatSignedHoursDelta(value: number): string {
+  return `${value > 0 ? '+' : ''}${formatHours(value)}h`
 }
 
 function hoursDiffer(
@@ -309,9 +309,7 @@ function Metric({
 }) {
   return (
     <div className="min-w-0">
-      <p className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
-        {label}
-      </p>
+      <p className="of-meta m-0 font-medium">{label}</p>
       <p
         className={`mt-1 tabular-nums tracking-tight text-of-ink ${
           emphasize ? 'text-2xl font-semibold' : 'text-lg font-semibold'
@@ -374,6 +372,7 @@ export function ArchitectRequestPage() {
   >('NEW')
   const [activeTab, setActiveTab] = useState<WorkbenchTab>('assessment')
   const [detailsOpen, setDetailsOpen] = useState(false)
+  const [conversationOpen, setConversationOpen] = useState(false)
   const [referenceTitles, setReferenceTitles] = useState<
     Record<string, string>
   >({})
@@ -1017,11 +1016,11 @@ export function ArchitectRequestPage() {
     : '—'
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
+    <div className="of-page flex w-full flex-col gap-4">
       <header className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <h2 className="m-0 text-xl font-semibold tracking-tight text-of-ink sm:text-2xl">
+            <h2 className="of-page-title m-0">
               {requestTitle}
             </h2>
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -1091,7 +1090,7 @@ export function ArchitectRequestPage() {
                       ? hoursAdjusted
                         ? '—'
                         : 'None'
-                      : `${adjustmentDelta > 0 ? '+' : ''}${adjustmentDelta}h`
+                      : formatSignedHoursDelta(adjustmentDelta)
                   }
                 />
               </>
@@ -1110,7 +1109,7 @@ export function ArchitectRequestPage() {
                       ? hoursAdjusted
                         ? '—'
                         : 'None'
-                      : `${adjustmentDelta > 0 ? '+' : ''}${adjustmentDelta}h`
+                      : formatSignedHoursDelta(adjustmentDelta)
                   }
                 />
               </>
@@ -1172,10 +1171,20 @@ export function ArchitectRequestPage() {
             className="pt-4"
           >
             <Panel>
-              <PanelHeader title="Business requirements" />
+              <PanelHeader
+                title="Business requirements"
+                action={
+                  <SecondaryButton
+                    type="button"
+                    onClick={() => setConversationOpen(true)}
+                  >
+                    View intake conversation
+                  </SecondaryButton>
+                }
+              />
               <dl className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                  <dt className="of-meta m-0 font-medium">
                     Technology
                   </dt>
                   <dd className="mt-1 text-sm text-of-ink">
@@ -1183,7 +1192,7 @@ export function ArchitectRequestPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                  <dt className="of-meta m-0 font-medium">
                     Request type
                   </dt>
                   <dd className="mt-1 text-sm text-of-ink">
@@ -1191,7 +1200,7 @@ export function ArchitectRequestPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                  <dt className="of-meta m-0 font-medium">
                     Project code
                   </dt>
                   <dd className="mt-1 break-words text-sm text-of-ink">
@@ -1199,7 +1208,7 @@ export function ArchitectRequestPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                  <dt className="of-meta m-0 font-medium">
                     Target go-live
                   </dt>
                   <dd className="mt-1 text-sm text-of-ink">
@@ -1207,7 +1216,7 @@ export function ArchitectRequestPage() {
                   </dd>
                 </div>
                 <div className="sm:col-span-2">
-                  <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                  <dt className="of-meta m-0 font-medium">
                     Expected business logic
                   </dt>
                   <dd className="mt-1 whitespace-pre-wrap break-words text-sm text-of-ink">
@@ -1215,7 +1224,7 @@ export function ArchitectRequestPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                  <dt className="of-meta m-0 font-medium">
                     Requester
                   </dt>
                   <dd className="mt-1 text-sm text-of-ink">
@@ -1285,61 +1294,77 @@ export function ArchitectRequestPage() {
           <TabPanel
             id="assessment"
             active={activeTab === 'assessment'}
-            className="pt-4"
+            className="pt-4 pb-24"
           >
             <Panel>
               <PanelHeader
                 title="AI-Assisted Assessment"
-                description="Review and refine the assessment before finalizing."
-                action={
-                  <span className="inline-flex items-center gap-1.5 text-of-ai">
-                    <Sparkles className="h-4 w-4" aria-hidden="true" />
-                  </span>
+                description={
+                  finalized
+                    ? 'Finalized assessment for this integration flow.'
+                    : undefined
                 }
               />
 
-              <div className="mb-4 flex flex-wrap items-center gap-2">
-                {generationStatus === 'GENERATING' || aiLoading ? (
+              <div className="mb-5 flex flex-wrap items-center gap-2">
+                {finalized ? (
+                  <Badge tone="success">Assessment finalized</Badge>
+                ) : null}
+                {!finalized && (generationStatus === 'GENERATING' || aiLoading) ? (
                   <Badge tone="ai">Preparing assessment</Badge>
                 ) : null}
-                {generationStatus === 'GENERATED' ? (
+                {!finalized && generationStatus === 'GENERATED' ? (
                   <Badge tone="success">Ready for review</Badge>
                 ) : null}
-                {generationStatus === 'FAILED' ? (
+                {!finalized && generationStatus === 'FAILED' ? (
                   <Badge tone="danger">
                     Assessment unavailable — retry available
                   </Badge>
                 ) : null}
-                {generationStatus === 'NOT_GENERATED' && !aiLoading ? (
+                {!finalized &&
+                generationStatus === 'NOT_GENERATED' &&
+                !aiLoading ? (
                   <Badge tone="neutral">Preparing assessment</Badge>
+                ) : null}
+                {finalized && assessment?.aiGeneratedAt ? (
+                  <span className="text-xs text-of-ink-muted">
+                    AI draft prepared {formatDateTime(assessment.aiGeneratedAt)}
+                  </span>
                 ) : null}
               </div>
 
               {generationStatus === 'FAILED' && assessment?.aiGenerationError ? (
-                <p className="mb-3 text-sm text-rose-700">
+                <p className="mb-4 text-sm text-of-danger">
                   {assessment.aiGenerationError}
                 </p>
               ) : null}
 
-              <div className="grid gap-4">
-                <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-of-ink-muted">
+              <div className="space-y-6">
+                <section className="space-y-3">
+                  <h3 className="of-subsection-title m-0 border-b border-of-border pb-2">
                     Solution approach
-                  </span>
-                  <TextTextarea
-                    rows={5}
-                    disabled={finalized || busy}
-                    value={form.solutionApproach}
-                    onChange={(event) =>
-                      updateForm((prev) => ({
-                        ...prev,
-                        solutionApproach: event.target.value,
-                      }))
-                    }
-                  />
-                </label>
+                  </h3>
+                  {finalized ? (
+                    <ReadOnlyText value={form.solutionApproach} />
+                  ) : (
+                    <label className="block">
+                      <span className="sr-only">Solution approach</span>
+                      <TextTextarea
+                        rows={5}
+                        disabled={busy}
+                        value={form.solutionApproach}
+                        onChange={(event) =>
+                          updateForm((prev) => ({
+                            ...prev,
+                            solutionApproach: event.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                  )}
+                </section>
 
-                <div className="grid gap-4 lg:grid-cols-2">
+                <div className="grid gap-6 lg:grid-cols-2">
                   {(
                     [
                       ['assumptions', 'Assumptions'],
@@ -1348,28 +1373,35 @@ export function ArchitectRequestPage() {
                       ['assessmentNotes', 'Assessment Notes'],
                     ] as const
                   ).map(([key, label]) => (
-                    <label key={key} className="block">
-                      <span className="mb-1 block text-xs font-medium text-of-ink-muted">
+                    <section key={key} className="space-y-3">
+                      <h3 className="of-subsection-title m-0 border-b border-of-border pb-2">
                         {label}
-                      </span>
-                      <TextTextarea
-                        rows={4}
-                        disabled={finalized || busy}
-                        value={form[key]}
-                        onChange={(event) =>
-                          updateForm((prev) => ({
-                            ...prev,
-                            [key]: event.target.value,
-                          }))
-                        }
-                      />
-                    </label>
+                      </h3>
+                      {finalized ? (
+                        <ReadOnlyText value={form[key]} />
+                      ) : (
+                        <label className="block">
+                          <span className="sr-only">{label}</span>
+                          <TextTextarea
+                            rows={4}
+                            disabled={busy}
+                            value={form[key]}
+                            onChange={(event) =>
+                              updateForm((prev) => ({
+                                ...prev,
+                                [key]: event.target.value,
+                              }))
+                            }
+                          />
+                        </label>
+                      )}
+                    </section>
                   ))}
                 </div>
               </div>
 
               {!finalized ? (
-                <div className="mt-4">
+                <div className="mt-6">
                   <SecondaryButton
                     type="button"
                     disabled={aiLoading || busy || needsClassification}
@@ -1381,7 +1413,7 @@ export function ArchitectRequestPage() {
               ) : null}
 
               {showAiPreview && generationStatus === 'GENERATED' && !finalized ? (
-                <div className="mt-4 space-y-3 rounded-lg border border-of-border bg-of-canvas p-4">
+                <div className="mt-6 space-y-3 rounded-lg border border-of-border bg-of-canvas p-4">
                   <p className="text-sm font-medium text-of-ink">
                     AI suggestion preview
                   </p>
@@ -1435,12 +1467,16 @@ export function ArchitectRequestPage() {
           <TabPanel
             id="estimation"
             active={activeTab === 'estimation'}
-            className="pt-4"
+            className="pt-4 pb-24"
           >
             <Panel>
               <PanelHeader
                 title="Effort Estimation"
-                description="Review the suggested effort and adjust where necessary."
+                description={
+                  finalized
+                    ? 'Approved effort for this integration flow.'
+                    : 'Review the suggested effort and adjust where necessary.'
+                }
               />
 
               {!historicalAvailable ? (
@@ -1543,7 +1579,7 @@ export function ArchitectRequestPage() {
                           : '—'}
                       </td>
                       <td className="px-2 py-3 text-right font-semibold tabular-nums">
-                        {architectTotal ?? '—'}
+                        {formatHours(architectTotal)}
                       </td>
                     </tr>
                   </tbody>
@@ -1573,7 +1609,7 @@ export function ArchitectRequestPage() {
                         {formatHoursLabel(architectTotal)} estimate
                         {adjustmentDelta == null
                           ? ''
-                          : ` (${adjustmentDelta > 0 ? '+' : ''}${adjustmentDelta}h)`}
+                          : ` (${formatSignedHoursDelta(adjustmentDelta)})`}
                       </span>
                     </span>
                   </label>
@@ -1653,9 +1689,7 @@ export function ArchitectRequestPage() {
                     <div>
                       <dt className="text-xs text-of-ink-muted">Calculated</dt>
                       <dd className="text-of-ink">
-                        {calculatedAt
-                          ? new Date(calculatedAt).toLocaleString()
-                          : '—'}
+                        {formatDateTime(calculatedAt)}
                         {assessment?.historicalBaselineSource
                           ? ` · ${assessment.historicalBaselineSource}`
                           : ''}
@@ -1676,37 +1710,39 @@ export function ArchitectRequestPage() {
             <p className="text-sm text-emerald-700">{actionMessage}</p>
           ) : null}
 
-          <div className="sticky bottom-0 z-10 -mx-1 mt-2 border border-of-border bg-of-surface/95 px-4 py-3 shadow-of-panel backdrop-blur supports-[backdrop-filter]:bg-of-surface/90">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0 text-sm text-of-ink-muted">
-                {finalized
-                  ? 'This assessment is finalized and read-only.'
-                  : 'Save Draft and Finalize apply to the full assessment across all tabs.'}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {!finalized ? (
-                  <>
-                    <SecondaryButton
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void saveDraft()}
-                    >
-                      {busy ? 'Saving…' : 'Save Draft'}
-                    </SecondaryButton>
-                    <PrimaryButton
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void finalize()}
-                    >
-                      Finalize Assessment
-                    </PrimaryButton>
-                  </>
-                ) : (
-                  <Badge tone="success">Assessment finalized</Badge>
-                )}
+          {activeTab === 'assessment' || activeTab === 'estimation' ? (
+            <div className="sticky bottom-0 z-10 -mx-1 mt-2 border border-of-border bg-of-surface/95 px-4 py-3 shadow-of-panel backdrop-blur supports-[backdrop-filter]:bg-of-surface/90">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 text-sm text-of-ink-muted">
+                  {finalized
+                    ? 'This assessment is finalized and read-only.'
+                    : 'Save Draft and Finalize apply to the full assessment across all tabs.'}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {!finalized ? (
+                    <>
+                      <SecondaryButton
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void saveDraft()}
+                      >
+                        {busy ? 'Saving…' : 'Save Draft'}
+                      </SecondaryButton>
+                      <PrimaryButton
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void finalize()}
+                      >
+                        Finalize Assessment
+                      </PrimaryButton>
+                    </>
+                  ) : (
+                    <Badge tone="success">Assessment finalized</Badge>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
+          ) : null}
         </>
       ) : null}
 
@@ -1727,14 +1763,16 @@ export function ArchitectRequestPage() {
                 <tr key={category.key} className="border-b border-of-border/70">
                   <td className="px-2 py-2">{category.label}</td>
                   <td className="px-2 py-2 text-right tabular-nums">
-                    {request.estimationCategoryTotals?.[category.key] ?? 0}
+                    {formatHours(
+                      request.estimationCategoryTotals?.[category.key] ?? 0,
+                    )}
                   </td>
                 </tr>
               ))}
               <tr>
                 <td className="px-2 py-2 font-semibold">Total</td>
                 <td className="px-2 py-2 text-right font-semibold tabular-nums">
-                  {request.totalEstimatedHours ?? 0}
+                  {formatHours(request.totalEstimatedHours ?? 0)}
                 </td>
               </tr>
             </tbody>
@@ -1742,12 +1780,19 @@ export function ArchitectRequestPage() {
         </Panel>
       ) : null}
 
+      <IntakeConversationViewer
+        requestId={request.id}
+        open={conversationOpen}
+        onClose={() => setConversationOpen(false)}
+      />
+
       <IntegrationRecordDrawer
         open={drawer.open}
         kind={drawer.kind}
         loading={drawer.loading}
         error={drawer.error}
         label={drawer.label}
+        simulated={drawer.simulated}
         record={drawer.record}
         onClose={drawer.close}
       />

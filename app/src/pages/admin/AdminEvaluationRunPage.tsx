@@ -1,10 +1,21 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { ClipboardCheck } from 'lucide-react'
 import { PageHeader } from '../../components/layout/PageHeader'
+import { MetricCard, MetricStrip } from '../../components/admin/MetricCard'
+import { JsonBlock } from '../../components/admin/JsonBlock'
 import { Panel, PanelHeader } from '../../components/ui/Panel'
 import { Badge } from '../../components/ui/Badge'
-import { PrimaryButton } from '../../components/ui/Field'
+import { EmptyState } from '../../components/ui/EmptyState'
+import { Tabs, TabPanel } from '../../components/ui/Tabs'
+import { PrimaryButton, SecondaryButton } from '../../components/ui/Field'
 import { apiRequest, ApiError } from '../../lib/api'
+import {
+  aiStatusLabel,
+  aiStatusTone,
+  formatCad,
+  formatDurationMs,
+} from '../../lib/admin-display'
 
 interface RunDetail {
   id: string
@@ -36,11 +47,23 @@ interface RunDetail {
   }>
 }
 
+type ResultTab = 'assertions' | 'expected' | 'actual' | 'transcript' | 'metrics'
+
+const RESULT_TABS: Array<{ id: ResultTab; label: string }> = [
+  { id: 'assertions', label: 'Assertions' },
+  { id: 'expected', label: 'Expected' },
+  { id: 'actual', label: 'Actual' },
+  { id: 'transcript', label: 'Transcript' },
+  { id: 'metrics', label: 'Metrics' },
+]
+
 export function AdminEvaluationRunPage() {
   const { runId } = useParams()
   const [run, setRun] = useState<RunDetail | null>(null)
   const [selectedResultId, setSelectedResultId] = useState<string | null>(null)
+  const [resultTab, setResultTab] = useState<ResultTab>('assertions')
   const [error, setError] = useState<string | null>(null)
+  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null)
 
   async function refresh() {
     if (!runId) return
@@ -66,87 +89,173 @@ export function AdminEvaluationRunPage() {
 
   async function createFeedback() {
     if (!selected || !run) return
-    await apiRequest('/api/v1/admin/ai/feedback', {
-      method: 'POST',
-      body: JSON.stringify({
-        title: `Eval failure: ${selected.scenario.name}`,
-        category: 'incorrect_information_extraction',
-        source: 'EVALUATION',
-        evaluationRunId: run.id,
-        evaluationScenarioResultId: selected.id,
-        observedBehavior: JSON.stringify(selected.actual),
-        expectedBehavior: JSON.stringify(selected.expected),
-        traceId: selected.traceIds[0],
-      }),
-    })
+    setFeedbackMessage(null)
+    try {
+      await apiRequest('/api/v1/admin/ai/feedback', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: `Eval failure: ${selected.scenario.name}`,
+          category: 'incorrect_information_extraction',
+          source: 'EVALUATION',
+          evaluationRunId: run.id,
+          evaluationScenarioResultId: selected.id,
+          observedBehavior: JSON.stringify(selected.actual),
+          expectedBehavior: JSON.stringify(selected.expected),
+          traceId: selected.traceIds[0],
+        }),
+      })
+      setFeedbackMessage('Feedback item created')
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : 'Unable to create feedback',
+      )
+    }
   }
 
   if (!run) {
-    return <p className="text-sm text-of-ink-muted">{error ?? 'Loading evaluation run…'}</p>
+    return (
+      <div className="of-page">
+        <p className="text-sm text-of-ink-muted">
+          {error ?? 'Loading evaluation run…'}
+        </p>
+      </div>
+    )
   }
 
   const metrics = run.summaryMetrics ?? {}
+  const passRate =
+    typeof metrics.passRate === 'number'
+      ? `${(Number(metrics.passRate) * 100).toFixed(0)}%`
+      : '—'
 
   return (
-    <div className="space-y-4">
+    <div className="of-page space-y-5">
       <PageHeader
-        description={`${run.name} · Status ${run.status}${run.comparisonMode ? ' · baseline vs candidate' : ''}`}
+        description={`${run.name}${run.comparisonMode ? ' · baseline vs candidate comparison' : ''}`}
+        actions={
+          <Link to="/admin/evaluations">
+            <SecondaryButton type="button" className="!px-3 !py-2 text-xs">
+              Back to evaluations
+            </SecondaryButton>
+          </Link>
+        }
       />
-      {error ? <p className="text-sm text-red-700">{error}</p> : null}
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          ['Pass rate', metrics.passRate == null ? '—' : `${Number(metrics.passRate) * 100}%`],
-          ['Passed', String(metrics.passed ?? '—')],
-          ['Failed', String(metrics.failed ?? '—')],
-          [
-            'Est. CAD',
-            run.estimatedCostCad == null ? '—' : `CA$${run.estimatedCostCad.toFixed(4)}`,
-          ],
-        ].map(([label, value]) => (
-          <div key={label} className="rounded-lg border border-of-border bg-of-surface px-3 py-3">
-            <p className="m-0 text-xs text-of-ink-muted">{label}</p>
-            <p className="mt-1 m-0 text-lg font-semibold">{value}</p>
-          </div>
-        ))}
+      {error ? (
+        <p className="text-sm text-of-danger" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {feedbackMessage ? (
+        <p className="text-sm text-emerald-700" role="status">
+          {feedbackMessage}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone={aiStatusTone(run.status)}>
+          {aiStatusLabel(run.status)}
+        </Badge>
+        {run.comparisonMode ? (
+          <Badge tone="warning">Comparison mode</Badge>
+        ) : (
+          <Badge tone="neutral">Standard run</Badge>
+        )}
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
+      <MetricStrip>
+        <MetricCard emphasize label="Pass rate" value={passRate} />
+        <MetricCard
+          emphasize
+          label="Passed"
+          value={String(metrics.passed ?? '—')}
+        />
+        <MetricCard
+          emphasize
+          label="Failed"
+          value={String(metrics.failed ?? '—')}
+        />
+        <MetricCard
+          emphasize
+          label="Est. CAD"
+          value={
+            run.estimatedCostCad != null
+              ? formatCad(run.estimatedCostCad)
+              : '—'
+          }
+        />
+      </MetricStrip>
+
+      {metrics && Object.keys(metrics).length > 0 ? (
+        <Panel>
+          <PanelHeader
+            title="Score breakdown"
+            description="Summary metrics persisted with this run."
+          />
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {Object.entries(metrics).map(([key, value]) => (
+              <div
+                key={key}
+                className="rounded-lg border border-of-border bg-of-canvas px-3 py-2"
+              >
+                <p className="m-0 text-xs text-of-ink-muted">{key}</p>
+                <p className="mt-1 m-0 text-sm font-medium text-of-ink">
+                  {typeof value === 'number'
+                    ? key.toLowerCase().includes('rate')
+                      ? `${(value * 100).toFixed(1)}%`
+                      : String(value)
+                    : typeof value === 'object'
+                      ? JSON.stringify(value)
+                      : String(value ?? '—')}
+                </p>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      ) : null}
+
+      <div className="grid gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
         <Panel>
           <PanelHeader title="Scenario results" />
-          <ul className="m-0 max-h-[520px] list-none space-y-2 overflow-auto p-0">
-            {run.results.map((result) => (
-              <li key={result.id}>
-                <button
-                  type="button"
-                  className={`w-full rounded-lg border px-3 py-2 text-left text-sm ${
-                    selectedResultId === result.id
-                      ? 'border-of-primary bg-of-primary-soft'
-                      : 'border-of-border'
-                  }`}
-                  onClick={() => setSelectedResultId(result.id)}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">{result.scenario.name}</span>
-                    <Badge
-                      tone={
-                        result.status === 'PASSED'
-                          ? 'success'
-                          : result.status === 'FAILED'
-                            ? 'danger'
-                            : 'neutral'
-                      }
-                    >
-                      {result.status}
-                    </Badge>
-                  </div>
-                  <span className="mt-1 block text-xs text-of-ink-muted">
-                    {result.arm} · {result.scenario.category}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          {run.results.length === 0 ? (
+            <EmptyState
+              icon={ClipboardCheck}
+              title="No results yet"
+              description="Results appear as the evaluation run progresses."
+            />
+          ) : (
+            <ul className="m-0 max-h-[560px] list-none space-y-2 overflow-auto p-0">
+              {run.results.map((result) => (
+                <li key={result.id}>
+                  <button
+                    type="button"
+                    className={`w-full rounded-lg border px-3 py-2 text-left text-sm ${
+                      selectedResultId === result.id
+                        ? 'border-of-primary bg-of-primary-soft'
+                        : 'border-of-border'
+                    }`}
+                    onClick={() => {
+                      setSelectedResultId(result.id)
+                      setResultTab('assertions')
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-of-ink">
+                        {result.scenario.name}
+                      </span>
+                      <Badge tone={aiStatusTone(result.status)}>
+                        {aiStatusLabel(result.status)}
+                      </Badge>
+                    </div>
+                    <span className="mt-1 block text-xs text-of-ink-muted">
+                      {result.arm} · {result.scenario.category}
+                      {result.scenario.isHeldOut ? ' · held-out' : ''}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </Panel>
 
         <Panel>
@@ -154,61 +263,97 @@ export function AdminEvaluationRunPage() {
             <>
               <PanelHeader
                 title={selected.scenario.name}
+                description={`${selected.scenario.key} · latency ${formatDurationMs(selected.latencyMs)}${
+                  selected.estimatedCostCad != null
+                    ? ` · ${formatCad(selected.estimatedCostCad)}`
+                    : ''
+                }`}
                 action={
                   <div className="flex flex-wrap gap-2">
                     {selected.traceIds[0] ? (
                       <Link
-                        className="text-sm text-of-primary underline"
+                        className="inline-flex"
                         to={`/admin/debugger?traceId=${selected.traceIds[0]}`}
                       >
-                        Open debugger
+                        <SecondaryButton
+                          type="button"
+                          className="!px-3 !py-1.5 text-xs"
+                        >
+                          Open debugger
+                        </SecondaryButton>
                       </Link>
                     ) : null}
                     {selected.status === 'FAILED' ? (
-                      <PrimaryButton type="button" onClick={() => void createFeedback()}>
+                      <PrimaryButton
+                        type="button"
+                        className="!px-3 !py-1.5 text-xs"
+                        onClick={() => void createFeedback()}
+                      >
                         Create feedback
                       </PrimaryButton>
                     ) : null}
                   </div>
                 }
               />
-              <div className="space-y-4 text-sm">
-                <div>
-                  <p className="m-0 font-semibold">Failed assertions</p>
-                  <pre className="mt-1 overflow-auto rounded-lg bg-of-canvas p-3 text-xs">
-                    {JSON.stringify(selected.failedAssertions ?? [], null, 2)}
-                  </pre>
-                </div>
-                <div className="grid gap-3 lg:grid-cols-2">
-                  <div>
-                    <p className="m-0 font-semibold">Expected</p>
-                    <pre className="mt-1 max-h-64 overflow-auto rounded-lg bg-of-canvas p-3 text-xs">
-                      {JSON.stringify(selected.expected, null, 2)}
-                    </pre>
-                  </div>
-                  <div>
-                    <p className="m-0 font-semibold">Actual</p>
-                    <pre className="mt-1 max-h-64 overflow-auto rounded-lg bg-of-canvas p-3 text-xs">
-                      {JSON.stringify(selected.actual, null, 2)}
-                    </pre>
-                  </div>
-                </div>
-                <div>
-                  <p className="m-0 font-semibold">Transcript</p>
-                  <pre className="mt-1 max-h-64 overflow-auto rounded-lg bg-of-canvas p-3 text-xs">
-                    {JSON.stringify(selected.transcript, null, 2)}
-                  </pre>
-                </div>
-                <div>
-                  <p className="m-0 font-semibold">Metrics</p>
-                  <pre className="mt-1 max-h-64 overflow-auto rounded-lg bg-of-canvas p-3 text-xs">
-                    {JSON.stringify(selected.metrics, null, 2)}
-                  </pre>
-                </div>
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <Badge tone={aiStatusTone(selected.status)}>
+                  {aiStatusLabel(selected.status)}
+                </Badge>
+                {selected.scenario.isHeldOut ? (
+                  <Badge tone="warning">Held-out</Badge>
+                ) : null}
               </div>
+              <Tabs
+                tabs={RESULT_TABS}
+                value={resultTab}
+                onChange={setResultTab}
+                ariaLabel="Scenario result detail"
+              />
+              <TabPanel
+                id="assertions"
+                active={resultTab === 'assertions'}
+                className="pt-4"
+              >
+                <JsonBlock
+                  label="Failed assertions"
+                  value={selected.failedAssertions ?? []}
+                />
+              </TabPanel>
+              <TabPanel
+                id="expected"
+                active={resultTab === 'expected'}
+                className="pt-4"
+              >
+                <JsonBlock label="Expected" value={selected.expected} />
+              </TabPanel>
+              <TabPanel
+                id="actual"
+                active={resultTab === 'actual'}
+                className="pt-4"
+              >
+                <JsonBlock label="Actual" value={selected.actual} />
+              </TabPanel>
+              <TabPanel
+                id="transcript"
+                active={resultTab === 'transcript'}
+                className="pt-4"
+              >
+                <JsonBlock label="Transcript" value={selected.transcript} />
+              </TabPanel>
+              <TabPanel
+                id="metrics"
+                active={resultTab === 'metrics'}
+                className="pt-4"
+              >
+                <JsonBlock label="Result metrics" value={selected.metrics} />
+              </TabPanel>
             </>
           ) : (
-            <p className="text-sm text-of-ink-muted">Select a scenario result.</p>
+            <EmptyState
+              icon={ClipboardCheck}
+              title="Select a scenario result"
+              description="Choose a result from the list to inspect assertions and outcomes."
+            />
           )}
         </Panel>
       </div>

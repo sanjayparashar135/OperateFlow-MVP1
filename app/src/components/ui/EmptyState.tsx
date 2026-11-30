@@ -2,10 +2,11 @@ import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 interface EmptyStateProps {
-  icon: LucideIcon
+  icon?: LucideIcon
   title: string
-  description: string
+  description?: string
   action?: ReactNode
+  compact?: boolean
 }
 
 export function EmptyState({
@@ -13,19 +14,40 @@ export function EmptyState({
   title,
   description,
   action,
+  compact = false,
 }: EmptyStateProps) {
   return (
-    <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-of-primary-soft text-of-primary ring-1 ring-of-primary-border">
-        <Icon className="h-5 w-5" aria-hidden="true" />
-      </div>
-      <h2 className="mt-5 m-0 text-lg font-semibold tracking-tight text-of-ink">
+    <div
+      className={`flex flex-col items-center justify-center text-center ${
+        compact ? 'px-3 py-5' : 'px-4 py-8'
+      }`}
+    >
+      {Icon ? (
+        <div
+          className={`flex items-center justify-center rounded-lg bg-of-canvas text-of-ink-muted ${
+            compact ? 'h-8 w-8' : 'h-10 w-10'
+          }`}
+        >
+          <Icon className={compact ? 'h-4 w-4' : 'h-5 w-5'} aria-hidden="true" />
+        </div>
+      ) : null}
+      <h2
+        className={`m-0 font-medium tracking-tight text-of-ink ${
+          Icon ? (compact ? 'mt-2' : 'mt-3') : ''
+        } ${compact ? 'text-sm' : 'text-[0.9375rem]'}`}
+      >
         {title}
       </h2>
-      <p className="mt-2 max-w-md text-sm leading-relaxed text-of-ink-muted">
-        {description}
-      </p>
-      {action ? <div className="mt-6">{action}</div> : null}
+      {description ? (
+        <p
+          className={`max-w-md text-of-ink-muted ${
+            compact ? 'mt-1 text-xs' : 'mt-1.5 text-sm'
+          }`}
+        >
+          {description}
+        </p>
+      ) : null}
+      {action ? <div className={compact ? 'mt-3' : 'mt-4'}>{action}</div> : null}
     </div>
   )
 }

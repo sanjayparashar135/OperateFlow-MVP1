@@ -1,6 +1,6 @@
 import type { AuthUser } from './api'
 
-export function formatRoleLabel(role: AuthUser['role']): string {
+export function formatRoleLabel(role: AuthUser['role'] | string): string {
   switch (role) {
     case 'REQUESTER':
       return 'Requester'

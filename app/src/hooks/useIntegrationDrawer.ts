@@ -8,6 +8,7 @@ export function useIntegrationDrawer() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [label, setLabel] = useState<string | null>(null)
+  const [simulated, setSimulated] = useState(true)
   const [record, setRecord] = useState<Record<string, unknown> | null>(null)
 
   const close = useCallback(() => {
@@ -21,6 +22,7 @@ export function useIntegrationDrawer() {
     setError(null)
     setRecord(null)
     setLabel(null)
+    setSimulated(true)
     try {
       const path =
         nextKind === 'servicenow'
@@ -28,9 +30,11 @@ export function useIntegrationDrawer() {
           : `/api/v1/integrations/jira/${encodeURIComponent(id)}`
       const data = await apiRequest<{
         label: string
+        simulated?: boolean
         record: Record<string, unknown>
       }>(path)
       setLabel(data.label)
+      setSimulated(data.simulated !== false)
       setRecord(data.record)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to load record')
@@ -45,6 +49,7 @@ export function useIntegrationDrawer() {
     loading,
     error,
     label,
+    simulated,
     record,
     openRecord,
     close,

@@ -260,7 +260,16 @@ export function getNavItemByPath(pathname: string): NavItem {
   if (pathname.startsWith('/architect/')) {
     return NAV_ITEMS.find((item) => item.id === 'architect')!
   }
-  return NAV_ITEMS.find((item) => item.id === 'dashboard')!
+  return {
+    id: 'dashboard',
+    path: pathname,
+    label: 'Workspace',
+    title: 'Page not found',
+    description: 'This path is not part of the OperateFlow workspace.',
+    icon: LayoutDashboard,
+    available: true,
+    visible: () => true,
+  }
 }
 
 export function visibleNavItems(permissions: Permissions | null): NavItem[] {

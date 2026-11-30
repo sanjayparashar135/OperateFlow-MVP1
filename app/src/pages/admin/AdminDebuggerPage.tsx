@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { Bug } from 'lucide-react'
 import { PageHeader } from '../../components/layout/PageHeader'
+import { JsonBlock, formatCompactJson } from '../../components/admin/JsonBlock'
 import { Panel, PanelHeader } from '../../components/ui/Panel'
 import { Badge } from '../../components/ui/Badge'
+import { EmptyState } from '../../components/ui/EmptyState'
 import {
   FieldLabel,
   PrimaryButton,
@@ -11,6 +14,17 @@ import {
   TextSelect,
 } from '../../components/ui/Field'
 import { apiRequest, ApiError } from '../../lib/api'
+import { formatDateTime } from '../../lib/format'
+import {
+  agentLabel,
+  aiStatusLabel,
+  aiStatusTone,
+  executionTypeLabel,
+  executionTypeTone,
+  formatCad,
+  formatDurationMs,
+  workflowLabel,
+} from '../../lib/admin-display'
 
 interface DebugSpan {
   id: string
@@ -62,106 +76,6 @@ interface RecentTrace {
   promptVersion: string | null
 }
 
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-  } catch {
-    // Fall through.
-  }
-  try {
-    const area = document.createElement('textarea')
-    area.value = text
-    area.setAttribute('readonly', '')
-    area.style.position = 'fixed'
-    area.style.left = '-9999px'
-    document.body.appendChild(area)
-    area.select()
-    const ok = document.execCommand('copy')
-    document.body.removeChild(area)
-    return ok
-  } catch {
-    return false
-  }
-}
-
-function formatCompactJson(value: unknown): string {
-  if (value == null) return 'Unavailable'
-  if (typeof value === 'string') return value
-  try {
-    return JSON.stringify(value, null, 2)
-  } catch {
-    return String(value)
-  }
-}
-
-function JsonBlock({
-  value,
-  label,
-  wrap,
-}: {
-  value: unknown
-  label: string
-  wrap: boolean
-}) {
-  const text = formatCompactJson(value)
-  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
-  const [expanded, setExpanded] = useState(false)
-
-  return (
-    <div>
-      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-        <p className="m-0 text-xs font-semibold text-of-ink-muted uppercase">
-          {label}
-        </p>
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            className="text-xs text-of-ink-secondary underline"
-            onClick={() => setExpanded((current) => !current)}
-          >
-            {expanded ? 'Collapse' : 'Expand'}
-          </button>
-          {value != null ? (
-            <button
-              type="button"
-              className="text-xs text-of-primary underline"
-              onClick={() => {
-                void copyTextToClipboard(text).then((ok) => {
-                  setCopyState(ok ? 'copied' : 'failed')
-                  window.setTimeout(() => setCopyState('idle'), 1600)
-                })
-              }}
-            >
-              {copyState === 'copied'
-                ? 'Copied'
-                : copyState === 'failed'
-                  ? 'Copy failed'
-                  : 'Copy'}
-            </button>
-          ) : null}
-        </div>
-      </div>
-      <pre
-        className={`overflow-auto rounded-lg bg-of-canvas p-3 text-xs text-of-ink ${
-          expanded ? 'max-h-[36rem]' : 'max-h-72'
-        } ${wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'}`}
-      >
-        {text}
-      </pre>
-    </div>
-  )
-}
-
-function statusTone(status: string): 'success' | 'danger' | 'warning' | 'neutral' {
-  if (status === 'SUCCEEDED') return 'success'
-  if (status === 'FAILED') return 'danger'
-  if (status === 'PARTIAL' || status === 'RUNNING') return 'warning'
-  return 'neutral'
-}
-
 export function AdminDebuggerPage() {
   const [params, setParams] = useSearchParams()
   const [traceId, setTraceId] = useState(params.get('traceId') ?? '')
@@ -173,6 +87,9 @@ export function AdminDebuggerPage() {
   const [recent, setRecent] = useState<RecentTrace[]>([])
   const [recentError, setRecentError] = useState<string | null>(null)
   const [wrapJson, setWrapJson] = useState(true)
+  const [listQuery, setListQuery] = useState('')
+  const [listStatus, setListStatus] = useState('')
+  const [listExecutionType, setListExecutionType] = useState('')
 
   async function load(id: string) {
     if (!id.trim()) return
@@ -215,6 +132,24 @@ export function AdminDebuggerPage() {
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  const filteredRecent = useMemo(() => {
+    const q = listQuery.trim().toLowerCase()
+    return recent.filter((trace) => {
+      if (listStatus && trace.status !== listStatus) return false
+      if (listExecutionType && trace.executionType !== listExecutionType) {
+        return false
+      }
+      if (!q) return true
+      return (
+        trace.id.toLowerCase().includes(q) ||
+        workflowLabel(trace.workflowName).toLowerCase().includes(q) ||
+        (trace.agentName ?? '').toLowerCase().includes(q) ||
+        (trace.request?.publicId ?? '').toLowerCase().includes(q) ||
+        (trace.promptVersion ?? '').toLowerCase().includes(q)
+      )
+    })
+  }, [recent, listQuery, listStatus, listExecutionType])
 
   const selected = useMemo(
     () => bundle?.spans.find((span) => span.id === spanId) ?? null,
@@ -283,8 +218,12 @@ export function AdminDebuggerPage() {
     for (const field of projectKeys) {
       const aiProposed = proposed.get(field)
       const applied = summary.applySummary?.appliedProjectKeys?.includes(field)
-      const rejected = summary.applySummary?.rejected?.some((r) => r.includes(field))
-      const skipped = summary.applySummary?.skipped?.some((r) => r.includes(field))
+      const rejected = summary.applySummary?.rejected?.some((r) =>
+        r.includes(field),
+      )
+      const skipped = summary.applySummary?.skipped?.some((r) =>
+        r.includes(field),
+      )
       let status = 'unchanged'
       let reason = ''
       if (applied) status = 'saved'
@@ -314,7 +253,9 @@ export function AdminDebuggerPage() {
     for (let i = 0; i < maxFlows; i += 1) {
       const beforeFlow = beforeFlows[i]
       const afterFlow = afterFlows[i]
-      const label = String(afterFlow?.flowKey ?? beforeFlow?.flowKey ?? `flow-${i}`)
+      const label = String(
+        afterFlow?.flowKey ?? beforeFlow?.flowKey ?? `flow-${i}`,
+      )
       rows.push({
         field: `flow.${label}`,
         before: beforeFlow
@@ -393,38 +334,98 @@ export function AdminDebuggerPage() {
   }
 
   return (
-    <div className="space-y-5">
-      <PageHeader description="Inspect captured model requests, responses, validation, and persistence outcomes." />
+    <div className="of-page space-y-5">
+      <PageHeader description="Inspect captured model requests, responses, validation, and persistence outcomes. Replay is explicit and incurs model cost." />
 
       <div className="grid gap-4 xl:grid-cols-5">
         <Panel className="xl:col-span-2">
           <PanelHeader
             title="Recent interactions"
-            description="Select a captured trace or paste a Trace ID."
+            description="Filter recent traces client-side, or paste a Trace ID."
           />
           {recentError ? (
-            <p className="text-sm text-rose-700">{recentError}</p>
+            <p className="mb-3 text-sm text-of-danger" role="alert">
+              {recentError}
+            </p>
           ) : null}
-          <div className="mb-4 flex flex-wrap items-end gap-2">
-            <div className="min-w-[12rem] flex-1">
-              <FieldLabel htmlFor="traceId">Trace ID</FieldLabel>
+          <div className="mb-3 flex flex-wrap items-end gap-2">
+            <div className="min-w-[10rem] flex-1">
+              <FieldLabel htmlFor="traceId" showOptionalHint={false}>
+                Trace ID
+              </FieldLabel>
               <TextInput
                 id="traceId"
                 value={traceId}
                 onChange={(e) => setTraceId(e.target.value)}
-                placeholder="Paste an observability trace id"
+                placeholder="Paste observability trace id"
               />
             </div>
-            <PrimaryButton type="button" onClick={() => void load(traceId.trim())}>
+            <PrimaryButton
+              type="button"
+              onClick={() => void load(traceId.trim())}
+            >
               Inspect
             </PrimaryButton>
           </div>
-          {error ? <p className="mb-3 text-sm text-red-700">{error}</p> : null}
-          <div className="max-h-[28rem] space-y-2 overflow-y-auto">
-            {recent.length === 0 && !recentError ? (
-              <p className="text-sm text-of-ink-muted">No recent traces yet.</p>
+          <div className="mb-3 grid gap-2 sm:grid-cols-3">
+            <div className="sm:col-span-3">
+              <FieldLabel htmlFor="dbg-q" showOptionalHint={false}>
+                Filter list
+              </FieldLabel>
+              <TextInput
+                id="dbg-q"
+                value={listQuery}
+                onChange={(e) => setListQuery(e.target.value)}
+                placeholder="Agent, request, workflow…"
+              />
+            </div>
+            <div>
+              <FieldLabel htmlFor="dbg-status" showOptionalHint={false}>
+                Status
+              </FieldLabel>
+              <TextSelect
+                id="dbg-status"
+                value={listStatus}
+                onChange={(e) => setListStatus(e.target.value)}
+              >
+                <option value="">All</option>
+                <option value="SUCCEEDED">Succeeded</option>
+                <option value="FAILED">Failed</option>
+                <option value="PARTIAL">Partial</option>
+                <option value="RUNNING">Running</option>
+              </TextSelect>
+            </div>
+            <div className="sm:col-span-2">
+              <FieldLabel htmlFor="dbg-type" showOptionalHint={false}>
+                Execution type
+              </FieldLabel>
+              <TextSelect
+                id="dbg-type"
+                value={listExecutionType}
+                onChange={(e) => setListExecutionType(e.target.value)}
+              >
+                <option value="">All types</option>
+                <option value="BUSINESS">Business</option>
+                <option value="EVALUATION">Evaluation</option>
+                <option value="CANDIDATE_TEST">Candidate test</option>
+                <option value="DEBUG_REPLAY">Debug replay</option>
+              </TextSelect>
+            </div>
+          </div>
+          {error ? (
+            <p className="mb-3 text-sm text-of-danger" role="alert">
+              {error}
+            </p>
+          ) : null}
+          <div className="max-h-[32rem] space-y-2 overflow-y-auto">
+            {filteredRecent.length === 0 && !recentError ? (
+              <EmptyState
+                icon={Bug}
+                title="No matching interactions"
+                description="Adjust filters or run an AI workflow to capture traces."
+              />
             ) : null}
-            {recent.map((trace) => {
+            {filteredRecent.map((trace) => {
               const active = bundle?.trace.id === trace.id
               return (
                 <button
@@ -440,18 +441,25 @@ export function AdminDebuggerPage() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="m-0 truncate text-sm font-medium text-of-ink">
-                        {trace.workflowName}
+                        {workflowLabel(trace.workflowName)}
                       </p>
                       <p className="m-0 truncate text-xs text-of-ink-muted">
-                        {trace.agentName ?? '—'} ·{' '}
+                        {agentLabel(trace.agentName)} ·{' '}
                         {trace.request?.publicId ?? 'No request'}
                       </p>
                     </div>
-                    <Badge tone={statusTone(trace.status)}>{trace.status}</Badge>
+                    <Badge tone={aiStatusTone(trace.status)}>
+                      {aiStatusLabel(trace.status)}
+                    </Badge>
                   </div>
-                  <p className="mt-1 m-0 text-[11px] text-of-ink-muted">
-                    {new Date(trace.startedAt).toLocaleString()}
-                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    <Badge tone={executionTypeTone(trace.executionType)}>
+                      {executionTypeLabel(trace.executionType)}
+                    </Badge>
+                    <span className="text-[11px] text-of-ink-muted">
+                      {formatDateTime(trace.startedAt)}
+                    </span>
+                  </div>
                 </button>
               )
             })}
@@ -461,17 +469,18 @@ export function AdminDebuggerPage() {
         <div className="min-w-0 space-y-4 xl:col-span-3">
           {!bundle ? (
             <Panel>
-              <p className="text-sm text-of-ink-muted">
-                Select a recent interaction or inspect a Trace ID to open debugger
-                details.
-              </p>
+              <EmptyState
+                icon={Bug}
+                title="Select an interaction"
+                description="Choose a recent trace or inspect a Trace ID to open debugger detail."
+              />
             </Panel>
           ) : (
             <>
               <Panel>
                 <PanelHeader
-                  title={bundle.trace.workflowName}
-                  description={`${bundle.trace.executionType} · ${bundle.trace.id}`}
+                  title={workflowLabel(bundle.trace.workflowName)}
+                  description={`${executionTypeLabel(bundle.trace.executionType)} · ${bundle.trace.id}`}
                   action={
                     <PrimaryButton
                       type="button"
@@ -482,35 +491,54 @@ export function AdminDebuggerPage() {
                     </PrimaryButton>
                   }
                 />
-                <div className="grid gap-2 text-sm sm:grid-cols-2">
-                  <p className="m-0">
-                    Status:{' '}
-                    <Badge tone={statusTone(bundle.trace.status)}>
-                      {bundle.trace.status}
-                    </Badge>
-                  </p>
-                  <p className="m-0">
-                    Prompt: {bundle.trace.promptVersion ?? '—'}
-                  </p>
-                  <p className="m-0">
-                    Config: {bundle.trace.modelConfigVersion ?? '—'}
-                  </p>
-                  <p className="m-0">
-                    Model: {selected?.model ?? '—'}
-                  </p>
-                  <p className="m-0">
-                    TTFT:{' '}
-                    {bundle.trace.timeToFirstVisibleMs == null
-                      ? '—'
-                      : `${(bundle.trace.timeToFirstVisibleMs / 1000).toFixed(2)} s`}
-                  </p>
-                  <p className="m-0">
-                    Est. CAD:{' '}
-                    {bundle.trace.estimatedCostCad == null
-                      ? '—'
-                      : `CA$${bundle.trace.estimatedCostCad.toFixed(4)}`}
-                  </p>
+                <div className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                  <div>
+                    <p className="m-0 text-xs text-of-ink-muted">Status</p>
+                    <div className="mt-1">
+                      <Badge tone={aiStatusTone(bundle.trace.status)}>
+                        {aiStatusLabel(bundle.trace.status)}
+                      </Badge>
+                    </div>
+                  </div>
+                  <div>
+                    <p className="m-0 text-xs text-of-ink-muted">Prompt version</p>
+                    <p className="mt-1 m-0 font-medium text-of-ink">
+                      {bundle.trace.promptVersion ?? '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="m-0 text-xs text-of-ink-muted">
+                      Model configuration
+                    </p>
+                    <p className="mt-1 m-0 font-medium text-of-ink">
+                      {bundle.trace.modelConfigVersion ?? '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="m-0 text-xs text-of-ink-muted">Model</p>
+                    <p className="mt-1 m-0 font-medium text-of-ink">
+                      {selected?.model ?? '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="m-0 text-xs text-of-ink-muted">
+                      Time to first response
+                    </p>
+                    <p className="mt-1 m-0 font-medium text-of-ink">
+                      {formatDurationMs(bundle.trace.timeToFirstVisibleMs)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="m-0 text-xs text-of-ink-muted">Est. CAD</p>
+                    <p className="mt-1 m-0 font-medium text-of-ink">
+                      {formatCad(bundle.trace.estimatedCostCad)}
+                    </p>
+                  </div>
                 </div>
+                <p className="mt-3 m-0 text-xs text-of-ink-muted">
+                  Replay re-invokes the model with the captured request and is never
+                  automatic. Sensitive values may be redacted in captures.
+                </p>
                 <div className="mt-3 max-w-md">
                   <FieldLabel htmlFor="span">LLM / span</FieldLabel>
                   <TextSelect
@@ -546,8 +574,8 @@ export function AdminDebuggerPage() {
                       <PanelHeader title="Request" />
                       {!selected.debugCapture ? (
                         <p className="text-sm text-of-ink-muted">
-                          Debug data is unavailable. Enable debug capture and re-run
-                          the interaction.
+                          Debug data is unavailable. Enable debug capture and
+                          re-run the interaction.
                         </p>
                       ) : selected.debugCapture.captureUnavailable ? (
                         <p className="text-sm text-of-ink-muted">
@@ -592,45 +620,40 @@ export function AdminDebuggerPage() {
                         />
                       ) : (
                         <div className="overflow-x-auto">
-                          <table className="min-w-full table-fixed text-left text-xs">
+                          <table className="of-table table-fixed text-xs">
                             <thead>
-                              <tr className="border-b border-of-border text-of-ink-muted">
-                                <th className="w-[18%] py-2 pr-2 font-medium">Field</th>
-                                <th className="w-[18%] py-2 pr-2 font-medium">Before</th>
-                                <th className="w-[22%] py-2 pr-2 font-medium">
-                                  AI proposed
-                                </th>
-                                <th className="w-[18%] py-2 pr-2 font-medium">Saved</th>
-                                <th className="w-[12%] py-2 pr-2 font-medium">Status</th>
-                                <th className="w-[12%] py-2 font-medium">Reason</th>
+                              <tr>
+                                <th className="w-[18%]">Field</th>
+                                <th className="w-[18%]">Before</th>
+                                <th className="w-[22%]">AI proposed</th>
+                                <th className="w-[18%]">Saved</th>
+                                <th className="w-[12%]">Status</th>
+                                <th className="w-[12%]">Reason</th>
                               </tr>
                             </thead>
                             <tbody>
                               {persistenceRows.map((row) => (
-                                <tr
-                                  key={row.field}
-                                  className="border-b border-of-border/70 align-top"
-                                >
-                                  <td className="py-2 pr-2 font-medium break-words">
+                                <tr key={row.field}>
+                                  <td className="break-words font-medium">
                                     {row.field}
                                   </td>
-                                  <td className="py-2 pr-2 break-words">
+                                  <td className="break-words">
                                     {typeof row.before === 'object'
                                       ? formatCompactJson(row.before)
                                       : String(row.before)}
                                   </td>
-                                  <td className="py-2 pr-2 break-words">
+                                  <td className="break-words">
                                     {typeof row.aiProposed === 'object'
                                       ? formatCompactJson(row.aiProposed)
                                       : String(row.aiProposed)}
                                   </td>
-                                  <td className="py-2 pr-2 break-words">
+                                  <td className="break-words">
                                     {typeof row.saved === 'object'
                                       ? formatCompactJson(row.saved)
                                       : String(row.saved)}
                                   </td>
-                                  <td className="py-2 pr-2">{row.status}</td>
-                                  <td className="py-2 break-words">{row.reason}</td>
+                                  <td>{row.status}</td>
+                                  <td className="break-words">{row.reason}</td>
                                 </tr>
                               ))}
                             </tbody>

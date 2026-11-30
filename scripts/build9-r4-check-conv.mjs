@@ -1,0 +1,26 @@
+import { chromium } from 'playwright'
+
+const browser = await chromium.launch({ headless: true })
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+await page.goto('http://127.0.0.1:5173', { waitUntil: 'networkidle' })
+await page.getByRole('button', { name: /Solution Architect/i }).first().click()
+await page.waitForURL(/dashboard|architect/)
+await page.goto('http://127.0.0.1:5173/architect', { waitUntil: 'networkidle' })
+await page.getByRole('button', { name: /^All/i }).click()
+await page.locator('main a[href^="/architect/"]').first().click()
+await page.waitForURL(/\/architect\//)
+console.log('tabs', await page.locator('[role=tab]').allTextContents())
+await page.getByRole('tab', { name: /Requirements/i }).click()
+await page.waitForTimeout(500)
+const text = await page.locator('main').innerText()
+console.log('has phrase', /View intake conversation/i.test(text))
+console.log('btn count', await page.getByRole('button', { name: /intake conversation/i }).count())
+await page.screenshot({ path: 'tmp/build9-r4-browser/architect-requirements-1440x900.png', fullPage: true })
+if (/View intake conversation/i.test(text)) {
+  await page.getByRole('button', { name: /intake conversation/i }).click()
+  await page.waitForTimeout(800)
+  const drawer = await page.getByRole('dialog').innerText().catch(async () => page.locator('aside').last().innerText())
+  console.log('drawer', drawer.slice(0, 300))
+  await page.screenshot({ path: 'tmp/build9-r4-browser/architect-conversation-1440x900.png' })
+}
+await browser.close()

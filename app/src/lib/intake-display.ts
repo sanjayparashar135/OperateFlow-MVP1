@@ -130,3 +130,17 @@ export function computeIntakeReadiness(input: {
     intakeReady: unresolvedFields.length === 0,
   }
 }
+
+/** Business-facing draft progress from five-field resolution (not template %). */
+export function formatDraftProgress(input: {
+  projectValues: Record<string, unknown>
+  flows: Array<{
+    platform: string
+    requestType: string
+    values?: Record<string, unknown>
+  }>
+}): string {
+  const readiness = computeIntakeReadiness(input)
+  if (readiness.addressedCount === 0) return 'Not started'
+  return `${readiness.addressedCount} of ${readiness.totalCount} addressed`
+}

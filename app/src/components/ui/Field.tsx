@@ -10,10 +10,13 @@ export function FieldLabel({
   htmlFor,
   children,
   required,
+  showOptionalHint = true,
 }: {
   htmlFor?: string
   children: ReactNode
   required?: boolean
+  /** When false, omit the muted “Optional” hint for compact filter/toolbar labels. */
+  showOptionalHint?: boolean
 }) {
   return (
     <label
@@ -25,11 +28,11 @@ export function FieldLabel({
         <span className="ml-1 text-rose-600" aria-hidden="true">
           *
         </span>
-      ) : (
+      ) : showOptionalHint ? (
         <span className="ml-2 text-xs font-normal text-of-ink-muted">
           Optional
         </span>
-      )}
+      ) : null}
     </label>
   )
 }
@@ -91,5 +94,43 @@ export function SecondaryButton({
     >
       {children}
     </button>
+  )
+}
+
+/** Destructive business actions — visually distinct from primary CTAs. */
+export function DangerButton({
+  children,
+  className = '',
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className={`inline-flex items-center justify-center rounded-lg bg-of-danger px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-of-danger-hover disabled:cursor-not-allowed disabled:opacity-60 ${className}`}
+    >
+      {children}
+    </button>
+  )
+}
+
+/** Readable presentation for finalized / non-editable content. */
+export function ReadOnlyText({
+  label,
+  value,
+  empty = '—',
+}: {
+  label?: string
+  value: string | null | undefined
+  empty?: string
+}) {
+  const display = value?.trim() ? value : empty
+  return (
+    <div>
+      {label ? (
+        <p className="mb-1.5 text-sm font-medium text-of-ink">{label}</p>
+      ) : null}
+      <div className="of-readonly">{display}</div>
+    </div>
   )
 }

@@ -6,11 +6,18 @@ import { Panel, PanelHeader } from '../components/ui/Panel'
 import { PrimaryButton, SecondaryButton } from '../components/ui/Field'
 import { Tabs, TabPanel } from '../components/ui/Tabs'
 import { IntegrationRecordDrawer } from '../components/integrations/IntegrationRecordDrawer'
+import { IntakeConversationViewer } from '../components/intake/IntakeConversationViewer'
 import { useIntegrationDrawer } from '../hooks/useIntegrationDrawer'
 import { apiRequest, ApiError } from '../lib/api'
 import { buildRequesterActivityEvents } from '../lib/request-activity'
 import { describeSuggestedEffort } from '../lib/estimation-copy'
 import { ReferenceRequestsTable } from '../components/estimation/ReferenceRequestsTable'
+import {
+  formatDateTime,
+  formatGoLiveDisplay,
+  formatHours,
+  formatHoursLabel,
+} from '../lib/format'
 import {
   projectStatusLabel,
   projectStatusTone,
@@ -101,6 +108,7 @@ interface RequestDetail {
         issueKey: string
         estimatedEffortHours?: number | null
         status: string
+        createdAt?: string | null
       } | null
       assessment?: {
         status: string
@@ -112,6 +120,8 @@ interface RequestDetail {
         sitHours?: number | null
         uatHours?: number | null
         productionHours?: number | null
+        createdAt?: string | null
+        finalizedAt?: string | null
       } | null
     }>
     template: { fields: TemplateField[]; version: number }
@@ -120,10 +130,12 @@ interface RequestDetail {
       id: string
       snowNumber: string
       status: string
+      createdAt?: string | null
     } | null
     jiraRecords?: Array<{
       issueKey: string
       estimatedEffortHours?: number | null
+      createdAt?: string | null
     }>
     requester?: { name: string; email: string }
   }
@@ -138,14 +150,24 @@ interface RequestDetail {
 
 type DetailTab = 'overview' | 'estimation' | 'activity'
 
-function formatHours(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(value)) return '—'
-  return String(value)
-}
+const LIFECYCLE_STEPS = [
+  { id: 'submitted', label: 'Submitted' },
+  { id: 'assessment', label: 'Assessment' },
+  { id: 'estimation', label: 'Estimation complete' },
+] as const
 
-function formatHoursLabel(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(value)) return '—'
-  return `${value}h`
+function lifecycleActiveIndex(status: string): number {
+  switch (status) {
+    case 'SUBMITTED':
+      return 0
+    case 'ASSESSMENT_IN_PROGRESS':
+    case 'PARTIALLY_ESTIMATED':
+      return 1
+    case 'ESTIMATION_COMPLETE':
+      return 2
+    default:
+      return -1
+  }
 }
 
 function isClassificationUnresolved(
@@ -160,7 +182,7 @@ function isMaterialDifference(difference: number | null | undefined): boolean {
 }
 
 function formatSignedHours(value: number): string {
-  return `${value > 0 ? '+' : ''}${value}h`
+  return `${value > 0 ? '+' : ''}${formatHours(value)}h`
 }
 
 const NEXT_STEP_GUIDANCE =
@@ -365,7 +387,7 @@ function FlowEstimationPanel({
             </p>
             <p className="mt-1 text-3xl font-semibold tracking-tight tabular-nums text-of-ink">
               {suggested != null && !classificationUnresolved
-                ? `${suggested}h`
+                ? formatHoursLabel(suggested)
                 : 'Not available'}
             </p>
           </div>
@@ -444,6 +466,7 @@ export function RequestDetailPage() {
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<DetailTab>('overview')
+  const [conversationOpen, setConversationOpen] = useState(false)
   const drawer = useIntegrationDrawer()
 
   const load = useCallback(async () => {
@@ -482,15 +505,35 @@ export function RequestDetailPage() {
 
   const activityEvents = useMemo(() => {
     if (!data) return []
+    const flowById = new Map(
+      data.request.flows.map((flow) => [flow.id, flow]),
+    )
     return buildRequesterActivityEvents({
       publicId: data.request.publicId,
       submittedAt: data.request.submittedAt,
-      flows: (data.flowEstimations ?? []).map((item) => ({
-        flowId: item.flowId,
-        flowKey: item.flowKey,
-        name: item.name,
-        finalizedAt: item.finalized?.finalizedAt ?? null,
-      })),
+      requesterName: data.request.requester?.name ?? null,
+      serviceNow: data.request.serviceNowRecord
+        ? {
+            snowNumber: data.request.serviceNowRecord.snowNumber,
+            createdAt: data.request.serviceNowRecord.createdAt ?? null,
+          }
+        : null,
+      flows: (data.flowEstimations ?? []).map((item) => {
+        const flow = flowById.get(item.flowId)
+        return {
+          flowId: item.flowId,
+          flowKey: item.flowKey,
+          name: item.name,
+          finalizedAt:
+            item.finalized?.finalizedAt ??
+            flow?.assessment?.finalizedAt ??
+            null,
+          assessmentStartedAt: flow?.assessment?.createdAt ?? null,
+          jiraIssueKey:
+            item.jiraIssueKey ?? flow?.jiraRecord?.issueKey ?? null,
+          jiraCreatedAt: flow?.jiraRecord?.createdAt ?? null,
+        }
+      }),
     })
   }, [data])
 
@@ -550,7 +593,8 @@ export function RequestDetailPage() {
       ? (request.totalEstimatedHours ?? null)
       : null
   const primaryTechnology = formatTechnology(primaryFlow?.platform)
-  const goLive = formatIntakeValue(request.projectValues.expectedGoLiveDate)
+  const goLive = formatGoLiveDisplay(request.projectValues.expectedGoLiveDate)
+  const lifecycleIndex = lifecycleActiveIndex(request.status)
 
   const detailTabs = [
     { id: 'overview' as const, label: 'Overview' },
@@ -560,7 +604,7 @@ export function RequestDetailPage() {
 
   if (!readOnly) {
     return (
-      <div className="mx-auto w-full max-w-5xl space-y-5">
+      <div className="of-page space-y-5">
         <PageHeader
           title={requestTitle}
           description="Final review before submission"
@@ -732,11 +776,11 @@ export function RequestDetailPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4">
+    <div className="of-page space-y-4">
       <header className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <h2 className="m-0 text-xl font-semibold tracking-tight text-of-ink sm:text-2xl">
+            <h2 className="of-page-title m-0">
               {requestTitle}
             </h2>
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -850,91 +894,177 @@ export function RequestDetailPage() {
       />
 
       <TabPanel id="overview" active={activeTab === 'overview'} className="pt-4">
-        <Panel>
-          <PanelHeader title="Business requirements" />
-          <dl className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
-                Technology
-              </dt>
-              <dd className="mt-1 text-sm text-of-ink">{primaryTechnology}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
-                Request type
-              </dt>
-              <dd className="mt-1 text-sm text-of-ink">
-                {formatRequestType(primaryFlow?.requestType)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
-                Project code
-              </dt>
-              <dd className="mt-1 text-sm text-of-ink">
-                {formatIntakeValue(request.projectValues.projectCode)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
-                Target go-live
-              </dt>
-              <dd className="mt-1 text-sm text-of-ink">{goLive}</dd>
-            </div>
-            <div className="sm:col-span-2">
-              <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
-                Expected business logic
-              </dt>
-              <dd className="mt-1 whitespace-pre-wrap text-sm text-of-ink">
-                {formatIntakeValue(request.projectValues.expectedBusinessLogic)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
-                Requester
-              </dt>
-              <dd className="mt-1 text-sm text-of-ink">
-                {request.requester?.name ??
-                  formatIntakeValue(request.projectValues.requestorName)}
-              </dd>
-            </div>
-          </dl>
-
-          {request.flows.length > 1 ? (
-            <div className="mt-6 border-t border-of-border pt-4">
-              <h3 className="m-0 text-sm font-semibold text-of-ink">
-                Integration flows
-              </h3>
-              <ul className="mt-3 space-y-2">
-                {request.flows.map((flow) => (
-                  <li
-                    key={flow.id}
-                    className="flex flex-wrap items-center gap-2 text-sm text-of-ink"
+        {lifecycleIndex >= 0 ? (
+          <nav
+            aria-label="Request lifecycle"
+            className="mb-4 flex flex-wrap items-center gap-2"
+          >
+            {LIFECYCLE_STEPS.map((step, index) => {
+              const complete = index < lifecycleIndex
+              const current = index === lifecycleIndex
+              return (
+                <div key={step.id} className="flex items-center gap-2">
+                  {index > 0 ? (
+                    <span
+                      className="hidden h-px w-6 bg-of-border sm:block"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                  <span
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                      current
+                        ? 'bg-of-primary-soft text-of-primary ring-1 ring-inset ring-of-primary-border'
+                        : complete
+                          ? 'bg-of-canvas text-of-ink'
+                          : 'text-of-ink-muted'
+                    }`}
                   >
-                    <span className="font-medium">
-                      {flow.flowKey} · {flow.name}
-                    </span>
-                    <span className="text-of-ink-muted">
-                      {formatTechnology(flow.platform)} ·{' '}
-                      {formatRequestType(flow.requestType)}
-                    </span>
-                    {flow.jiraRecord ? (
+                    {step.label}
+                  </span>
+                </div>
+              )
+            })}
+          </nav>
+        ) : null}
+
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)]">
+          <Panel>
+            <PanelHeader
+              title="What the business needs"
+              action={
+                <SecondaryButton
+                  type="button"
+                  onClick={() => setConversationOpen(true)}
+                >
+                  View intake conversation
+                </SecondaryButton>
+              }
+            />
+            <div className="space-y-6">
+              <section>
+                <h3 className="m-0 text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                  Request title
+                </h3>
+                <p className="mt-1 text-base font-medium text-of-ink">
+                  {formatIntakeValue(request.projectValues.projectName)}
+                </p>
+              </section>
+              <section>
+                <h3 className="m-0 text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                  Expected business logic
+                </h3>
+                <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-of-ink">
+                  {formatIntakeValue(
+                    request.projectValues.expectedBusinessLogic,
+                  )}
+                </p>
+              </section>
+              {request.flows.length > 0 ? (
+                <section className="border-t border-of-border pt-4">
+                  <h3 className="m-0 text-sm font-semibold text-of-ink">
+                    Integration flows
+                  </h3>
+                  <ul className="mt-3 space-y-3">
+                    {request.flows.map((flow) => (
+                      <li key={flow.id} className="text-sm text-of-ink">
+                        <p className="font-medium">
+                          {flow.flowKey} · {flow.name}
+                        </p>
+                        <p className="mt-0.5 text-of-ink-muted">
+                          {formatTechnology(flow.platform)} ·{' '}
+                          {formatRequestType(flow.requestType)}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+            </div>
+          </Panel>
+
+          <aside className="min-w-0">
+            <Panel>
+              <PanelHeader title="Request facts" />
+              <dl className="space-y-4">
+                <div>
+                  <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                    Technology
+                  </dt>
+                  <dd className="mt-1 text-sm text-of-ink">
+                    {primaryTechnology}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                    Request type
+                  </dt>
+                  <dd className="mt-1 text-sm text-of-ink">
+                    {formatRequestType(primaryFlow?.requestType)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                    Project code
+                  </dt>
+                  <dd className="mt-1 break-words text-sm text-of-ink">
+                    {formatIntakeValue(request.projectValues.projectCode)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                    Target go-live
+                  </dt>
+                  <dd className="mt-1 text-sm text-of-ink">{goLive}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                    Requester
+                  </dt>
+                  <dd className="mt-1 text-sm text-of-ink">
+                    {request.requester?.name ??
+                      formatIntakeValue(request.projectValues.requestorName)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium tracking-wide text-of-ink-muted uppercase">
+                    Linked tickets
+                  </dt>
+                  <dd className="mt-1.5 flex flex-wrap gap-2">
+                    {request.serviceNowRecord ? (
                       <TicketLink
-                        label={flow.jiraRecord.issueKey}
+                        label={request.serviceNowRecord.snowNumber}
                         onClick={() =>
                           void drawer.openRecord(
-                            'jira',
-                            flow.jiraRecord!.issueKey,
+                            'servicenow',
+                            request.serviceNowRecord!.snowNumber,
                           )
                         }
                       />
                     ) : null}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </Panel>
+                    {request.flows.map((flow) =>
+                      flow.jiraRecord ? (
+                        <TicketLink
+                          key={flow.jiraRecord.issueKey}
+                          label={flow.jiraRecord.issueKey}
+                          onClick={() =>
+                            void drawer.openRecord(
+                              'jira',
+                              flow.jiraRecord!.issueKey,
+                            )
+                          }
+                        />
+                      ) : null,
+                    )}
+                    {!request.serviceNowRecord &&
+                    !request.flows.some((flow) => flow.jiraRecord) ? (
+                      <span className="text-sm text-of-ink-muted">—</span>
+                    ) : null}
+                  </dd>
+                </div>
+              </dl>
+            </Panel>
+          </aside>
+        </div>
       </TabPanel>
 
       <TabPanel
@@ -1004,7 +1134,7 @@ export function RequestDetailPage() {
                     >
                       <td className="px-2 py-2">{category.label}</td>
                       <td className="px-2 py-2 text-right tabular-nums">
-                        {hours == null ? '—' : hours}
+                        {formatHours(hours)}
                       </td>
                     </tr>
                   )
@@ -1046,12 +1176,17 @@ export function RequestDetailPage() {
                         {event.detail}
                       </p>
                     ) : null}
+                    {event.actor ? (
+                      <p className="mt-0.5 text-xs text-of-ink-muted">
+                        {event.actor}
+                      </p>
+                    ) : null}
                   </div>
                   <time
                     className="shrink-0 text-xs text-of-ink-muted"
                     dateTime={event.at}
                   >
-                    {new Date(event.at).toLocaleString()}
+                    {formatDateTime(event.at)}
                   </time>
                 </li>
               ))}
@@ -1060,12 +1195,19 @@ export function RequestDetailPage() {
         </Panel>
       </TabPanel>
 
+      <IntakeConversationViewer
+        requestId={request.id}
+        open={conversationOpen}
+        onClose={() => setConversationOpen(false)}
+      />
+
       <IntegrationRecordDrawer
         open={drawer.open}
         kind={drawer.kind}
         loading={drawer.loading}
         error={drawer.error}
         label={drawer.label}
+        simulated={drawer.simulated}
         record={drawer.record}
         onClose={drawer.close}
       />

@@ -57,25 +57,53 @@ export const architectRoutes: FastifyPluginAsync<
 
       const queue = await listAssessmentQueue(options.prisma, query)
       return {
-        queue: queue.map((item) => ({
-          id: item.id,
-          publicId: item.publicId,
-          status: item.status,
-          submittedAt: item.submittedAt,
-          projectName: asRecord(item.projectValues).projectName ?? null,
-          businessPriority:
-            asRecord(item.projectValues).businessPriority ?? null,
-          requester: item.requester,
-          serviceNowNumber: item.serviceNowRecord?.snowNumber ?? null,
-          jiraIssueKeys: item.jiraRecords.map((j) => j.issueKey),
-          platforms: [...new Set(item.flows.map((f) => f.platform))],
-          requestTypes: [...new Set(item.flows.map((f) => f.requestType))],
-          flowCount: item.flows.length,
-          estimatedFlowCount: item.flows.filter(
-            (f) => f.assessmentStatus === 'ESTIMATED',
-          ).length,
-          totalEstimatedHours: item.totalEstimatedHours,
-        })),
+        queue: queue.map((item) => {
+          const projectValues = asRecord(item.projectValues)
+          const suggestedEffortHours = item.flows.reduce((sum, flow) => {
+            const fromAssessment = flow.assessment?.aiSuggestedTotal
+            const snapshot = flow.indicativeEstimationSnapshot
+            const indicativeTotal =
+              snapshot &&
+              typeof snapshot === 'object' &&
+              !Array.isArray(snapshot) &&
+              typeof (snapshot as { averageTotal?: unknown }).averageTotal ===
+                'number'
+                ? ((snapshot as { averageTotal: number }).averageTotal)
+                : null
+            const value = fromAssessment ?? indicativeTotal
+            return sum + (value ?? 0)
+          }, 0)
+          const hasSuggested = item.flows.some((flow) => {
+            const snapshot = flow.indicativeEstimationSnapshot
+            const indicativeTotal =
+              snapshot &&
+              typeof snapshot === 'object' &&
+              !Array.isArray(snapshot) &&
+              typeof (snapshot as { averageTotal?: unknown }).averageTotal ===
+                'number'
+            return flow.assessment?.aiSuggestedTotal != null || indicativeTotal
+          })
+
+          return {
+            id: item.id,
+            publicId: item.publicId,
+            status: item.status,
+            submittedAt: item.submittedAt,
+            projectName: projectValues.projectName ?? null,
+            expectedGoLiveDate: projectValues.expectedGoLiveDate ?? null,
+            requester: item.requester,
+            serviceNowNumber: item.serviceNowRecord?.snowNumber ?? null,
+            jiraIssueKeys: item.jiraRecords.map((j) => j.issueKey),
+            platforms: [...new Set(item.flows.map((f) => f.platform))],
+            requestTypes: [...new Set(item.flows.map((f) => f.requestType))],
+            flowCount: item.flows.length,
+            estimatedFlowCount: item.flows.filter(
+              (f) => f.assessmentStatus === 'ESTIMATED',
+            ).length,
+            suggestedEffortHours: hasSuggested ? suggestedEffortHours : null,
+            totalEstimatedHours: item.totalEstimatedHours,
+          }
+        }),
         requestId: request.requestId,
       }
     },

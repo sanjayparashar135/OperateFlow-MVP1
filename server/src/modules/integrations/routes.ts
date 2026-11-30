@@ -26,6 +26,7 @@ export const integrationRoutes: FastifyPluginAsync<
               publicId: true,
               status: true,
               requesterId: true,
+              projectValues: true,
             },
           },
           jiraIssues: {
@@ -58,7 +59,7 @@ export const integrationRoutes: FastifyPluginAsync<
 
       return {
         simulated: true,
-        label: 'Simulated ServiceNow record (database-backed staging)',
+        label: 'Simulated ServiceNow record for demo coordination',
         record,
         requestId: request.requestId,
       }
@@ -81,6 +82,7 @@ export const integrationRoutes: FastifyPluginAsync<
               publicId: true,
               status: true,
               requesterId: true,
+              projectValues: true,
             },
           },
           serviceNow: {
@@ -119,7 +121,7 @@ export const integrationRoutes: FastifyPluginAsync<
 
       return {
         simulated: true,
-        label: 'Simulated Jira record (database-backed staging)',
+        label: 'Simulated Jira record for demo coordination',
         record,
         requestId: request.requestId,
       }

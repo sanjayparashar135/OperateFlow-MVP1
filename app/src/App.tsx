@@ -18,12 +18,12 @@ import { AdminEvaluationRunPage } from './pages/admin/AdminEvaluationRunPage'
 import { AdminEvaluationsPage } from './pages/admin/AdminEvaluationsPage'
 import { AdminFeedbackPage } from './pages/admin/AdminFeedbackPage'
 import { AdminHealthPage } from './pages/admin/AdminHealthPage'
-import { AdminHomeRedirect } from './pages/admin/AdminHomeRedirect'
 import { AdminLayout } from './pages/admin/AdminLayout'
 import { AdminPromptsPage } from './pages/admin/AdminPromptsPage'
 import { AdminTemplatesPage } from './pages/admin/AdminTemplatesPage'
 import { AdminUsersPage } from './pages/admin/AdminUsersPage'
 import { AdminBackendDataPage } from './pages/admin/AdminBackendDataPage'
+import { NotFoundPage } from './pages/NotFoundPage'
 
 function App() {
   return (
@@ -69,7 +69,7 @@ function App() {
               path="observability"
               element={<Navigate to="/admin/observability" replace />}
             />
-            <Route path="*" element={<AdminHomeRedirect />} />
+            <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Route>
       </Routes>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { Ruler } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader'
@@ -8,6 +8,12 @@ import { Panel } from '../components/ui/Panel'
 import { TextInput, TextSelect } from '../components/ui/Field'
 import { useAuth } from '../context/AuthContext'
 import { apiRequest, ApiError } from '../lib/api'
+import {
+  formatDateTime,
+  formatGoLiveDisplay,
+  formatHoursLabel,
+} from '../lib/format'
+import { formatRequestType, formatTechnology } from '../lib/intake-display'
 import {
   projectStatusLabel,
   projectStatusTone,
@@ -19,7 +25,7 @@ interface QueueItem {
   status: string
   submittedAt: string | null
   projectName: string | null
-  businessPriority: string | null
+  expectedGoLiveDate?: string | null
   requester: { name: string; email: string }
   serviceNowNumber: string | null
   jiraIssueKeys: string[]
@@ -27,8 +33,28 @@ interface QueueItem {
   requestTypes: string[]
   flowCount: number
   estimatedFlowCount: number
+  suggestedEffortHours?: number | null
   totalEstimatedHours: number | null
 }
+
+type QueueCategory = 'needs' | 'in_progress' | 'completed'
+
+function categoryFor(status: string): QueueCategory {
+  if (status === 'SUBMITTED') return 'needs'
+  if (
+    status === 'ASSESSMENT_IN_PROGRESS' ||
+    status === 'PARTIALLY_ESTIMATED'
+  ) {
+    return 'in_progress'
+  }
+  return 'completed'
+}
+
+const CATEGORIES: Array<{ id: QueueCategory; label: string }> = [
+  { id: 'needs', label: 'Needs Assessment' },
+  { id: 'in_progress', label: 'In Progress' },
+  { id: 'completed', label: 'Completed' },
+]
 
 export function ArchitectWorkbenchPage() {
   const { permissions } = useAuth()
@@ -36,7 +62,7 @@ export function ArchitectWorkbenchPage() {
   const [q, setQ] = useState('')
   const [platform, setPlatform] = useState('')
   const [requestType, setRequestType] = useState('')
-  const [status, setStatus] = useState('')
+  const [category, setCategory] = useState<QueueCategory | 'all'>('needs')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -50,7 +76,6 @@ export function ArchitectWorkbenchPage() {
         if (q.trim()) params.set('q', q.trim())
         if (platform) params.set('platform', platform)
         if (requestType) params.set('requestType', requestType)
-        if (status) params.set('status', status)
         const data = await apiRequest<{ queue: QueueItem[] }>(
           `/api/v1/architect/queue?${params.toString()}`,
         )
@@ -67,20 +92,63 @@ export function ArchitectWorkbenchPage() {
     return () => {
       cancelled = true
     }
-  }, [permissions?.canAssessRequests, q, platform, requestType, status])
+  }, [permissions?.canAssessRequests, q, platform, requestType])
+
+  const counts = useMemo(() => {
+    const next = { needs: 0, in_progress: 0, completed: 0 }
+    for (const item of queue) next[categoryFor(item.status)] += 1
+    return next
+  }, [queue])
+
+  const visible = useMemo(() => {
+    if (category === 'all') return queue
+    return queue.filter((item) => categoryFor(item.status) === category)
+  }, [queue, category])
 
   if (!permissions?.canAssessRequests) {
     return <Navigate to="/dashboard" replace />
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
-      <PageHeader
-        title="Architect Workbench"
-        description="Assessment queue for submitted OIC/OMFT integration requests."
-      />
+    <div className="of-page space-y-5">
+      <PageHeader description="Triage submitted requests for assessment and effort approval." />
 
       <Panel>
+        <div className="mb-4 flex flex-wrap gap-2">
+          {CATEGORIES.map((item) => {
+            const active = category === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setCategory(item.id)}
+                className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                  active
+                    ? 'border-of-primary bg-of-primary-soft text-of-primary'
+                    : 'border-of-border bg-of-surface text-of-ink-secondary hover:bg-of-canvas'
+                }`}
+              >
+                {item.label}
+                <span className="ml-2 text-xs text-of-ink-muted">
+                  {counts[item.id]}
+                </span>
+              </button>
+            )
+          })}
+          <button
+            type="button"
+            onClick={() => setCategory('all')}
+            className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+              category === 'all'
+                ? 'border-of-primary bg-of-primary-soft text-of-primary'
+                : 'border-of-border bg-of-surface text-of-ink-secondary hover:bg-of-canvas'
+            }`}
+          >
+            All
+            <span className="ml-2 text-xs text-of-ink-muted">{queue.length}</span>
+          </button>
+        </div>
+
         <div className="mb-4 flex flex-wrap gap-3">
           <TextInput
             placeholder="Search project, SN, or Jira"
@@ -100,22 +168,11 @@ export function ArchitectWorkbenchPage() {
           <TextSelect
             value={requestType}
             onChange={(event) => setRequestType(event.target.value)}
-            className="max-w-[12rem]"
-          >
-            <option value="">All request types</option>
-            <option value="NEW">New</option>
-            <option value="ENHANCEMENT">Enhancement</option>
-          </TextSelect>
-          <TextSelect
-            value={status}
-            onChange={(event) => setStatus(event.target.value)}
             className="max-w-[14rem]"
           >
-            <option value="">All statuses</option>
-            <option value="SUBMITTED">Submitted</option>
-            <option value="ASSESSMENT_IN_PROGRESS">Assessment in Progress</option>
-            <option value="PARTIALLY_ESTIMATED">Partially Estimated</option>
-            <option value="ESTIMATION_COMPLETE">Estimation Complete</option>
+            <option value="">All request types</option>
+            <option value="NEW">New development</option>
+            <option value="ENHANCEMENT">Enhancement</option>
           </TextSelect>
         </div>
 
@@ -123,38 +180,38 @@ export function ArchitectWorkbenchPage() {
           <p className="text-sm text-of-ink-muted">Loading assessment queue…</p>
         ) : null}
         {error ? (
-          <p className="text-sm text-rose-700" role="alert">
+          <p className="text-sm text-of-danger" role="alert">
             {error}
           </p>
         ) : null}
 
-        {!loading && !error && queue.length === 0 ? (
+        {!loading && !error && visible.length === 0 ? (
           <EmptyState
             icon={Ruler}
-            title="No submitted requests"
-            description="Submitted projects requiring architect assessment will appear here."
+            title="No requests in this category"
+            description="Submitted projects requiring assessment will appear here."
+            compact
           />
         ) : null}
 
-        {!loading && queue.length > 0 ? (
+        {!loading && visible.length > 0 ? (
           <div className="overflow-x-auto">
-            <table className="min-w-full text-left text-sm">
-              <thead className="border-b border-of-border text-of-ink-muted">
+            <table className="of-table">
+              <thead>
                 <tr>
-                  <th className="px-2 py-2 font-medium">Project</th>
-                  <th className="px-2 py-2 font-medium">ServiceNow</th>
-                  <th className="px-2 py-2 font-medium">Jira</th>
-                  <th className="px-2 py-2 font-medium">Platform</th>
-                  <th className="px-2 py-2 font-medium">Type</th>
-                  <th className="px-2 py-2 font-medium">Priority</th>
-                  <th className="px-2 py-2 font-medium">Status</th>
-                  <th className="px-2 py-2 font-medium">Submitted</th>
+                  <th>Request</th>
+                  <th>Technology / Type</th>
+                  <th>Suggested</th>
+                  <th>Approved</th>
+                  <th>Go-live</th>
+                  <th>Status</th>
+                  <th>Submitted</th>
                 </tr>
               </thead>
               <tbody>
-                {queue.map((item) => (
-                  <tr key={item.id} className="border-b border-of-border/70">
-                    <td className="px-2 py-3">
+                {visible.map((item) => (
+                  <tr key={item.id}>
+                    <td>
                       <Link
                         to={`/architect/${item.id}`}
                         className="font-medium text-of-primary"
@@ -162,29 +219,44 @@ export function ArchitectWorkbenchPage() {
                         {item.projectName ?? item.publicId}
                       </Link>
                       <span className="mt-1 block text-xs text-of-ink-muted">
-                        {item.publicId} · {item.estimatedFlowCount}/
-                        {item.flowCount} estimated
+                        <span className="of-mono-id">{item.publicId}</span>
+                        {item.serviceNowNumber
+                          ? ` · ${item.serviceNowNumber}`
+                          : ''}
+                        {item.jiraIssueKeys.length
+                          ? ` · ${item.jiraIssueKeys.join(', ')}`
+                          : ''}
                       </span>
                     </td>
-                    <td className="px-2 py-3 text-of-ink-secondary">
-                      {item.serviceNowNumber ?? '—'}
+                    <td>
+                      <span className="block text-sm">
+                        {item.platforms
+                          .map((value) => formatTechnology(value))
+                          .join(', ') || '—'}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-of-ink-muted">
+                        {item.requestTypes
+                          .map((value) => formatRequestType(value))
+                          .join(', ') || '—'}
+                      </span>
                     </td>
-                    <td className="px-2 py-3 text-of-ink-secondary">
-                      {item.jiraIssueKeys.join(', ') || '—'}
+                    <td className="whitespace-nowrap">
+                      {formatHoursLabel(item.suggestedEffortHours)}
                     </td>
-                    <td className="px-2 py-3">{item.platforms.join(', ')}</td>
-                    <td className="px-2 py-3">{item.requestTypes.join(', ')}</td>
-                    <td className="px-2 py-3">
-                      {item.businessPriority ?? '—'}
+                    <td className="whitespace-nowrap">
+                      {formatHoursLabel(item.totalEstimatedHours)}
                     </td>
-                    <td className="px-2 py-3">
+                    <td className="whitespace-nowrap">
+                      {formatGoLiveDisplay(item.expectedGoLiveDate)}
+                    </td>
+                    <td>
                       <Badge tone={projectStatusTone(item.status)}>
                         {projectStatusLabel(item.status)}
                       </Badge>
                     </td>
-                    <td className="px-2 py-3 text-of-ink-muted">
+                    <td className="whitespace-nowrap text-of-ink-muted">
                       {item.submittedAt
-                        ? new Date(item.submittedAt).toLocaleString()
+                        ? formatDateTime(item.submittedAt)
                         : '—'}
                     </td>
                   </tr>

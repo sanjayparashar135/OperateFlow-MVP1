@@ -26,11 +26,11 @@ interface RequirementSummaryProps {
 
 function SummaryRow({ label, value }: { label: string; value: string }) {
   return (
-    <div>
-      <dt className="text-[11px] font-medium tracking-wide text-of-ink-muted uppercase">
-        {label}
-      </dt>
-      <dd className="mt-0.5 break-words text-sm text-of-ink">{value}</dd>
+    <div className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3 gap-y-0.5 border-b border-of-border/60 py-2 last:border-b-0 sm:grid-cols-[9.5rem_minmax(0,1fr)]">
+      <dt className="of-meta m-0 pt-0.5 font-medium">{label}</dt>
+      <dd className="m-0 break-words text-sm leading-relaxed text-of-ink">
+        {value}
+      </dd>
     </div>
   )
 }
@@ -62,32 +62,35 @@ export function RequirementSummary({
       : formatIntakeValue(projectValues.projectName)
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-of-border bg-of-surface shadow-of-panel">
-      <div className="shrink-0 space-y-3 border-b border-of-border px-4 py-3">
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-of-border bg-of-surface shadow-of-panel">
+      <div className="shrink-0 space-y-2.5 border-b border-of-border px-4 py-3">
         <div className="flex min-w-0 items-start justify-between gap-2">
           <div className="min-w-0 flex-1 overflow-hidden">
-            <p className="text-xs font-semibold tracking-wide text-of-ink-muted uppercase">
-              Requirement summary
-            </p>
-            <h2 className="break-words text-base font-semibold text-of-ink [overflow-wrap:anywhere]">
+            <p className="of-meta m-0 font-medium">Requirements</p>
+            <h2 className="of-record-title m-0 mt-0.5 break-words [overflow-wrap:anywhere]">
               {projectTitle}
             </h2>
           </div>
-          <div className="shrink-0">
-            <Badge tone={canSubmit ? 'success' : 'primary'}>
-              {canSubmit ? 'Ready to review' : 'Gathering'}
-            </Badge>
-          </div>
+          <Badge tone={canSubmit ? 'success' : 'neutral'}>
+            {canSubmit ? 'Ready' : 'Gathering'}
+          </Badge>
         </div>
-        <p className="text-xs text-of-ink-muted">
-          {readiness.addressedCount} of {readiness.totalCount} details addressed
+
+        <p className="of-meta m-0">
+          {readiness.addressedCount} of {readiness.totalCount} areas addressed
         </p>
+
         <div className="flex flex-wrap items-center gap-2">
           <PrimaryButton
             type="button"
             disabled={!canSubmit}
             onClick={onReviewSubmit}
             className="!px-3 !py-2 text-xs"
+            title={
+              canSubmit
+                ? 'Open review and submit'
+                : 'Available when all five areas are addressed'
+            }
           >
             Review & Submit
           </PrimaryButton>
@@ -98,25 +101,20 @@ export function RequirementSummary({
           >
             Edit Details
           </SecondaryButton>
-          <span className="text-xs text-of-ink-muted">
-            {saving ? 'Saving...' : saveLabel ?? 'Saved'}
+          <span className="of-meta">
+            {saving ? 'Saving…' : saveLabel ?? 'Saved'}
           </span>
         </div>
-        {canSubmit ? (
-          <p className="text-xs text-emerald-700">
-            All five details are addressed. Review and submit when ready.
+
+        {!canSubmit ? (
+          <p className="of-meta m-0">
+            Unlocks when every area is addressed. TBD is acceptable.
           </p>
-        ) : (
-          <p className="text-xs text-of-ink-muted">
-            The assistant will gather each detail. TBD is fine when information
-            is unavailable.
-          </p>
-        )}
+        ) : null}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-        <dl className="space-y-3">
-          <SummaryRow label="Request title" value={formatIntakeValue(projectValues.projectName)} />
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
+        <dl className="m-0">
           <SummaryRow
             label="Technology"
             value={formatTechnology(primaryFlow?.platform)}
@@ -130,7 +128,7 @@ export function RequirementSummary({
             value={formatIntakeValue(projectValues.projectCode)}
           />
           <SummaryRow
-            label="Expected go-live date"
+            label="Expected go-live"
             value={formatIntakeValue(projectValues.expectedGoLiveDate)}
           />
           <SummaryRow
@@ -139,8 +137,9 @@ export function RequirementSummary({
           />
         </dl>
         {flows.length > 1 ? (
-          <p className="mt-4 text-xs text-of-ink-muted">
-            {flows.length} integration requirements associated with this request.
+          <p className="of-meta mt-2">
+            {flows.length} integration requirements associated with this
+            request.
           </p>
         ) : null}
       </div>

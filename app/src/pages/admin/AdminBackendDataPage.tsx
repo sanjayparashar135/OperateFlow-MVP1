@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Database, ShieldAlert } from 'lucide-react'
 import { PageHeader } from '../../components/layout/PageHeader'
+import { SideDrawer } from '../../components/admin/SideDrawer'
 import { Panel, PanelHeader } from '../../components/ui/Panel'
 import { Badge } from '../../components/ui/Badge'
+import { EmptyState } from '../../components/ui/EmptyState'
 import {
+  DangerButton,
   FieldLabel,
   PrimaryButton,
   SecondaryButton,
@@ -12,6 +16,7 @@ import {
 } from '../../components/ui/Field'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { apiRequest, ApiError } from '../../lib/api'
+import { isEvaluationRequestArtifact } from '../../lib/test-artifacts'
 
 interface DemoTable {
   key: string
@@ -56,6 +61,10 @@ function cellPreview(value: unknown): string {
   }
 }
 
+function formatRecordCount(count: number): string {
+  return `${count.toLocaleString()} record${count === 1 ? '' : 's'}`
+}
+
 export function AdminBackendDataPage() {
   const [tables, setTables] = useState<DemoTable[]>([])
   const [environment, setEnvironment] = useState<ResetPreview['environment'] | null>(
@@ -80,11 +89,24 @@ export function AdminBackendDataPage() {
     mode: 'rows' | 'request'
     ids: string[]
   } | null>(null)
+  const [showEvaluationArtifacts, setShowEvaluationArtifacts] = useState(false)
 
   const selectedTable = useMemo(
     () => tables.find((table) => table.key === selectedKey) ?? null,
     [tables, selectedKey],
   )
+
+  const supportsEvaluationFilter = selectedKey === 'intakeRequest'
+
+  const visibleRows = useMemo(() => {
+    if (!supportsEvaluationFilter || showEvaluationArtifacts) return rows
+    return rows.filter((row) => !isEvaluationRequestArtifact(row))
+  }, [rows, showEvaluationArtifacts, supportsEvaluationFilter])
+
+  const hiddenEvaluationCount = useMemo(() => {
+    if (!supportsEvaluationFilter || showEvaluationArtifacts) return 0
+    return rows.filter((row) => isEvaluationRequestArtifact(row)).length
+  }, [rows, showEvaluationArtifacts, supportsEvaluationFilter])
 
   const grouped = useMemo(() => {
     const map = new Map<string, DemoTable[]>()
@@ -95,6 +117,13 @@ export function AdminBackendDataPage() {
     }
     return [...map.entries()]
   }, [tables])
+
+  const totalRecords = useMemo(
+    () => tables.reduce((sum, table) => sum + table.recordCount, 0),
+    [tables],
+  )
+
+  const isDemoMode = environment?.authMode === 'demo'
 
   async function loadTables() {
     const data = await apiRequest<{
@@ -251,24 +280,52 @@ export function AdminBackendDataPage() {
     }
   }
 
+  function openRowDetail(row: Record<string, unknown>) {
+    setDetailRow(row)
+    const editable: Record<string, string> = {}
+    for (const field of selectedTable?.editableFields ?? []) {
+      editable[field] =
+        typeof row[field] === 'string'
+          ? String(row[field])
+          : JSON.stringify(row[field] ?? '', null, 2)
+    }
+    setEditValues(editable)
+  }
+
   const columns = rows[0] ? Object.keys(rows[0]).slice(0, 8) : ['id']
+  const detailId = detailRow
+    ? String(detailRow.id ?? detailRow.key ?? '')
+    : ''
 
   return (
-    <div className="space-y-4">
+    <div className="of-page space-y-5">
       <PageHeader description="Local demo-only inspection and cleanup of PostgreSQL demo data. Destructive actions require confirmation and a backup." />
 
       {environment ? (
         <Panel>
-          <PanelHeader title="Database environment" />
-          <p className="text-sm text-of-ink">
-            {environment.dbName} @ {environment.host} · NODE_ENV=
-            {environment.nodeEnv} · AUTH_MODE={environment.authMode}
+          <PanelHeader
+            title="Database environment"
+            description={`${environment.dbName} @ ${environment.host}`}
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={environment.nodeEnv === 'production' ? 'danger' : 'neutral'}>
+                  NODE_ENV={environment.nodeEnv}
+                </Badge>
+                <Badge tone={isDemoMode ? 'primary' : 'warning'}>
+                  {isDemoMode ? 'Demo Mode' : `AUTH_MODE=${environment.authMode}`}
+                </Badge>
+              </div>
+            }
+          />
+          <p className="m-0 text-sm text-of-ink-muted">
+            Demo data tools are intended for local demonstration environments.
+            Server authorization still applies to every destructive operation.
           </p>
         </Panel>
       ) : null}
 
       {error ? (
-        <p className="text-sm text-rose-700" role="alert">
+        <p className="text-sm text-of-danger" role="alert">
           {error}
         </p>
       ) : null}
@@ -281,75 +338,105 @@ export function AdminBackendDataPage() {
       <Panel>
         <PanelHeader
           title="Database overview"
-          action={
-            <PrimaryButton type="button" disabled={busy} onClick={() => void openResetPreview()}>
-              Reset Demo Data
-            </PrimaryButton>
+          description={
+            tables.length === 0
+              ? 'Loading table directory…'
+              : `${tables.length} tables · ${formatRecordCount(totalRecords)} across catalog`
           }
         />
-        <div className="space-y-4">
-          {grouped.map(([label, items]) => (
-            <div key={label}>
-              <p className="mb-2 text-xs font-semibold tracking-wide text-of-ink-muted uppercase">
-                {label}
-              </p>
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-left text-sm">
-                  <thead className="text-xs text-of-ink-muted uppercase">
-                    <tr>
-                      <th className="px-2 py-2">Friendly name</th>
-                      <th className="px-2 py-2">Table</th>
-                      <th className="px-2 py-2">Count</th>
-                      <th className="px-2 py-2">View</th>
-                      <th className="px-2 py-2">Edit</th>
-                      <th className="px-2 py-2">Delete</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((table) => (
-                      <tr
-                        key={table.key}
-                        className={`border-t border-of-border ${
-                          selectedKey === table.key ? 'bg-of-primary-soft/30' : ''
-                        }`}
-                      >
-                        <td className="px-2 py-2">
-                          <button
-                            type="button"
-                            className="font-medium text-of-primary hover:underline"
-                            disabled={!table.canView}
-                            onClick={() => setSelectedKey(table.key)}
+        {tables.length === 0 ? (
+          <EmptyState
+            icon={Database}
+            title="No tables loaded"
+            description="The demo-data table directory will appear once the administrator API responds."
+          />
+        ) : (
+          <div className="space-y-5">
+            {grouped.map(([label, items]) => {
+              const groupCount = items.reduce(
+                (sum, table) => sum + table.recordCount,
+                0,
+              )
+              return (
+                <div key={label}>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <p className="m-0 text-xs font-semibold tracking-wide text-of-ink-muted uppercase">
+                      {label}
+                    </p>
+                    <span className="text-xs text-of-ink-muted">
+                      {formatRecordCount(groupCount)}
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="of-table">
+                      <thead>
+                        <tr>
+                          <th>Friendly name</th>
+                          <th>Table</th>
+                          <th>Records</th>
+                          <th>View</th>
+                          <th>Edit</th>
+                          <th>Delete</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {items.map((table) => (
+                          <tr
+                            key={table.key}
+                            className={
+                              selectedKey === table.key
+                                ? 'bg-of-primary-soft/30'
+                                : undefined
+                            }
                           >
-                            {table.friendlyName}
-                          </button>
-                        </td>
-                        <td className="px-2 py-2 font-mono text-xs">
-                          {table.tableName}
-                        </td>
-                        <td className="px-2 py-2">{table.recordCount}</td>
-                        <td className="px-2 py-2">
-                          <Badge tone={table.canView ? 'success' : 'neutral'}>
-                            {table.canView ? 'Yes' : 'No'}
-                          </Badge>
-                        </td>
-                        <td className="px-2 py-2">
-                          <Badge tone={table.canEdit ? 'success' : 'neutral'}>
-                            {table.canEdit ? 'Yes' : 'No'}
-                          </Badge>
-                        </td>
-                        <td className="px-2 py-2">
-                          <Badge tone={table.canDelete ? 'warning' : 'neutral'}>
-                            {table.canDelete ? 'Yes' : 'No'}
-                          </Badge>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ))}
-        </div>
+                            <td>
+                              <button
+                                type="button"
+                                className="font-medium text-of-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                                disabled={!table.canView}
+                                onClick={() => setSelectedKey(table.key)}
+                              >
+                                {table.friendlyName}
+                              </button>
+                            </td>
+                            <td className="font-mono text-xs text-of-ink-secondary">
+                              {table.tableName}
+                            </td>
+                            <td>
+                              <span className="tabular-nums text-of-ink">
+                                {table.recordCount.toLocaleString()}
+                              </span>
+                              <span className="ml-1 text-xs text-of-ink-muted">
+                                {table.recordCount === 1 ? 'record' : 'records'}
+                              </span>
+                            </td>
+                            <td>
+                              <Badge tone={table.canView ? 'success' : 'neutral'}>
+                                {table.canView ? 'Yes' : 'No'}
+                              </Badge>
+                            </td>
+                            <td>
+                              <Badge tone={table.canEdit ? 'success' : 'neutral'}>
+                                {table.canEdit ? 'Yes' : 'No'}
+                              </Badge>
+                            </td>
+                            <td>
+                              <Badge
+                                tone={table.canDelete ? 'warning' : 'neutral'}
+                              >
+                                {table.canDelete ? 'Yes' : 'No'}
+                              </Badge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </Panel>
 
       <Panel>
@@ -357,11 +444,29 @@ export function AdminBackendDataPage() {
           title="Table data viewer"
           description={
             selectedTable
-              ? `${selectedTable.friendlyName} · ${total} records`
+              ? `${selectedTable.friendlyName} · ${visibleRows.length} shown${
+                  hiddenEvaluationCount > 0
+                    ? ` · ${hiddenEvaluationCount} evaluation artifact${
+                        hiddenEvaluationCount === 1 ? '' : 's'
+                      } hidden`
+                    : ''
+                } · ${total.toLocaleString()} loaded`
               : 'Select a table'
           }
           action={
             <div className="flex flex-wrap gap-2">
+              {supportsEvaluationFilter ? (
+                <SecondaryButton
+                  type="button"
+                  onClick={() =>
+                    setShowEvaluationArtifacts((value) => !value)
+                  }
+                >
+                  {showEvaluationArtifacts
+                    ? 'Hide evaluation artifacts'
+                    : 'Show all records'}
+                </SecondaryButton>
+              ) : null}
               <SecondaryButton
                 type="button"
                 disabled={busy || !selectedKey}
@@ -370,26 +475,24 @@ export function AdminBackendDataPage() {
                 Refresh
               </SecondaryButton>
               {selectedTable?.key === 'intakeRequest' && selectedIds.length === 1 ? (
-                <PrimaryButton
+                <DangerButton
                   type="button"
-                  className="!bg-rose-700 hover:!bg-rose-800"
                   onClick={() =>
                     setDeleteConfirm({ mode: 'request', ids: selectedIds })
                   }
                 >
                   Delete Business Request
-                </PrimaryButton>
+                </DangerButton>
               ) : null}
               {selectedTable?.canDelete && selectedIds.length > 0 ? (
-                <PrimaryButton
+                <DangerButton
                   type="button"
-                  className="!bg-rose-700 hover:!bg-rose-800"
                   onClick={() =>
                     setDeleteConfirm({ mode: 'rows', ids: selectedIds })
                   }
                 >
                   Delete selected
-                </PrimaryButton>
+                </DangerButton>
               ) : null}
             </div>
           }
@@ -397,7 +500,9 @@ export function AdminBackendDataPage() {
 
         <div className="mb-4 grid gap-3 md:grid-cols-[1fr_auto_auto]">
           <div>
-            <FieldLabel htmlFor="demo-table">Table</FieldLabel>
+            <FieldLabel htmlFor="demo-table" showOptionalHint={false}>
+              Table
+            </FieldLabel>
             <TextSelect
               id="demo-table"
               value={selectedKey}
@@ -407,13 +512,15 @@ export function AdminBackendDataPage() {
                 .filter((table) => table.canView)
                 .map((table) => (
                   <option key={table.key} value={table.key}>
-                    {table.friendlyName} ({table.recordCount})
+                    {table.friendlyName} ({formatRecordCount(table.recordCount)})
                   </option>
                 ))}
             </TextSelect>
           </div>
           <div>
-            <FieldLabel htmlFor="demo-q">Search</FieldLabel>
+            <FieldLabel htmlFor="demo-q" showOptionalHint={false}>
+              Search
+            </FieldLabel>
             <TextInput
               id="demo-q"
               value={q}
@@ -438,71 +545,94 @@ export function AdminBackendDataPage() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-left text-sm">
-            <thead className="text-xs text-of-ink-muted uppercase">
-              <tr>
-                <th className="px-2 py-2">Select</th>
-                {columns.map((column) => (
-                  <th key={column} className="px-2 py-2">
-                    {column}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => {
-                const id = String(row.id ?? row.key ?? '')
-                return (
-                  <tr key={id} className="border-t border-of-border">
-                    <td className="px-2 py-2">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.includes(id)}
-                        onChange={(event) => {
-                          setSelectedIds((current) =>
-                            event.target.checked
-                              ? [...current, id]
-                              : current.filter((item) => item !== id),
-                          )
-                        }}
-                      />
-                    </td>
-                    {columns.map((column) => (
-                      <td key={column} className="px-2 py-2 align-top">
-                        {column === 'id' || column === columns[0] ? (
-                          <button
-                            type="button"
-                            className="text-left text-of-primary hover:underline"
-                            onClick={() => {
-                              setDetailRow(row)
-                              const editable: Record<string, string> = {}
-                              for (const field of selectedTable?.editableFields ?? []) {
-                                editable[field] =
-                                  typeof row[field] === 'string'
-                                    ? String(row[field])
-                                    : JSON.stringify(row[field] ?? '', null, 2)
-                              }
-                              setEditValues(editable)
-                            }}
-                          >
-                            {cellPreview(row[column])}
-                          </button>
-                        ) : (
-                          <span className="break-words">{cellPreview(row[column])}</span>
-                        )}
+        {!selectedKey ? (
+          <EmptyState
+            icon={Database}
+            title="Select a table"
+            description="Choose a viewable table from the directory or the selector above."
+          />
+        ) : visibleRows.length === 0 ? (
+          <EmptyState
+            icon={Database}
+            title="No rows to display"
+            description={
+              hiddenEvaluationCount > 0
+                ? `${hiddenEvaluationCount} evaluation artifact${
+                    hiddenEvaluationCount === 1 ? '' : 's'
+                  } hidden on this page. Show all records to include them.`
+                : q.trim()
+                  ? 'No rows matched the current search.'
+                  : 'This table has no rows on the current page.'
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="of-table">
+              <thead>
+                <tr>
+                  <th>Select</th>
+                  {columns.map((column) => (
+                    <th key={column}>{column}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRows.map((row) => {
+                  const id = String(row.id ?? row.key ?? '')
+                  const evaluationArtifact = isEvaluationRequestArtifact(row)
+                  return (
+                    <tr key={id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.includes(id)}
+                          onChange={(event) => {
+                            setSelectedIds((current) =>
+                              event.target.checked
+                                ? [...current, id]
+                                : current.filter((item) => item !== id),
+                            )
+                          }}
+                        />
                       </td>
-                    ))}
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+                      {columns.map((column) => (
+                        <td key={column}>
+                          {column === 'id' || column === columns[0] ? (
+                            <button
+                              type="button"
+                              className="text-left text-of-primary hover:underline"
+                              onClick={() => openRowDetail(row)}
+                            >
+                              {cellPreview(row[column])}
+                            </button>
+                          ) : column === 'publicId' && evaluationArtifact ? (
+                            <span className="inline-flex flex-wrap items-center gap-2">
+                              <span className="break-words">
+                                {cellPreview(row[column])}
+                              </span>
+                              <Badge tone="warning">Evaluation</Badge>
+                            </span>
+                          ) : (
+                            <span className="break-words">
+                              {cellPreview(row[column])}
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         <div className="mt-3 flex items-center justify-between gap-3 text-sm">
           <span className="text-of-ink-muted">
-            Page {page} · {total} total
+            Page {page} · {total.toLocaleString()} total
+            {selectedIds.length > 0
+              ? ` · ${selectedIds.length} selected`
+              : ''}
           </span>
           <div className="flex gap-2">
             <SecondaryButton
@@ -531,83 +661,123 @@ export function AdminBackendDataPage() {
         </div>
       </Panel>
 
-      {detailRow ? (
-        <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/30">
-          <button
-            type="button"
-            className="h-full flex-1"
-            aria-label="Close row detail"
-            onClick={() => setDetailRow(null)}
-          />
-          <aside className="flex h-full w-full max-w-xl flex-col border-l border-of-border bg-of-surface shadow-of-panel">
-            <div className="flex items-center justify-between border-b border-of-border px-5 py-4">
-              <p className="font-semibold text-of-ink">Row detail</p>
-              <SecondaryButton type="button" onClick={() => setDetailRow(null)}>
-                Close
-              </SecondaryButton>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-3">
-              {Object.entries(detailRow).map(([key, value]) => {
-                const editable = selectedTable?.editableFields?.includes(key)
-                if (editable) {
-                  return (
-                    <div key={key}>
-                      <FieldLabel htmlFor={`edit-${key}`}>{key}</FieldLabel>
-                      <TextTextarea
-                        id={`edit-${key}`}
-                        value={editValues[key] ?? ''}
-                        onChange={(event) =>
-                          setEditValues((current) => ({
-                            ...current,
-                            [key]: event.target.value,
-                          }))
-                        }
-                      />
-                    </div>
-                  )
+      <SideDrawer
+        open={Boolean(detailRow)}
+        title="Row detail"
+        subtitle={
+          selectedTable
+            ? `${selectedTable.friendlyName}${detailId ? ` · ${detailId}` : ''}`
+            : undefined
+        }
+        size="lg"
+        onClose={() => {
+          if (!busy) setDetailRow(null)
+        }}
+        footer={
+          <>
+            {selectedTable?.canEdit ? (
+              <PrimaryButton
+                type="button"
+                disabled={busy}
+                onClick={() => void saveEdits()}
+              >
+                Save changes
+              </PrimaryButton>
+            ) : null}
+            {selectedTable?.key === 'intakeRequest' && detailRow ? (
+              <DangerButton
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  setDeleteConfirm({
+                    mode: 'request',
+                    ids: [String(detailRow.id)],
+                  })
                 }
+              >
+                Delete Business Request
+              </DangerButton>
+            ) : null}
+            <SecondaryButton
+              type="button"
+              disabled={busy}
+              onClick={() => setDetailRow(null)}
+            >
+              Close
+            </SecondaryButton>
+          </>
+        }
+      >
+        {detailRow ? (
+          <div className="space-y-3">
+            {Object.entries(detailRow).map(([key, value]) => {
+              const editable = selectedTable?.editableFields?.includes(key)
+              if (editable) {
                 return (
                   <div key={key}>
-                    <p className="text-xs font-medium uppercase text-of-ink-muted">
-                      {key}
-                    </p>
-                    <pre className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-of-canvas p-2 text-xs text-of-ink">
-                      {typeof value === 'string'
-                        ? value
-                        : JSON.stringify(value, null, 2)}
-                    </pre>
+                    <FieldLabel htmlFor={`edit-${key}`}>{key}</FieldLabel>
+                    <TextTextarea
+                      id={`edit-${key}`}
+                      value={editValues[key] ?? ''}
+                      onChange={(event) =>
+                        setEditValues((current) => ({
+                          ...current,
+                          [key]: event.target.value,
+                        }))
+                      }
+                    />
                   </div>
                 )
-              })}
-            </div>
-            <div className="flex flex-wrap gap-2 border-t border-of-border px-5 py-4">
-              {selectedTable?.canEdit ? (
-                <PrimaryButton
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void saveEdits()}
-                >
-                  Save changes
-                </PrimaryButton>
-              ) : null}
-              {selectedTable?.key === 'intakeRequest' ? (
-                <PrimaryButton
-                  type="button"
-                  className="!bg-rose-700 hover:!bg-rose-800"
-                  onClick={() =>
-                    setDeleteConfirm({
-                      mode: 'request',
-                      ids: [String(detailRow.id)],
-                    })
-                  }
-                >
-                  Delete Business Request
-                </PrimaryButton>
-              ) : null}
-            </div>
-          </aside>
+              }
+              return (
+                <div key={key}>
+                  <p className="m-0 text-xs font-medium uppercase text-of-ink-muted">
+                    {key}
+                  </p>
+                  <pre className="of-readonly mt-1 text-xs text-of-ink">
+                    {typeof value === 'string'
+                      ? value
+                      : JSON.stringify(value, null, 2)}
+                  </pre>
+                </div>
+              )
+            })}
+          </div>
+        ) : null}
+      </SideDrawer>
+
+      <Panel className="border-rose-200/80">
+        <PanelHeader
+          title="Danger zone"
+          description="Irreversible bulk operations. A local backup is created before reset. Typed confirmation is required."
+          action={
+            <Badge tone="danger">
+              <span className="inline-flex items-center gap-1">
+                <ShieldAlert className="h-3.5 w-3.5" aria-hidden />
+                Destructive
+              </span>
+            </Badge>
+          }
+        />
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 space-y-1">
+            <p className="m-0 text-sm font-medium text-of-ink">Reset Demo Data</p>
+            <p className="m-0 text-sm text-of-ink-muted">
+              Clears business transaction data for a clean demonstration baseline.
+              Configuration, users, and published AI assets remain preserved unless
+              you explicitly include AI operational data in the confirmation dialog.
+              Server authorization and environment safeguards still apply.
+            </p>
+          </div>
+          <DangerButton
+            type="button"
+            disabled={busy}
+            onClick={() => void openResetPreview()}
+          >
+            Reset Demo Data
+          </DangerButton>
         </div>
-      ) : null}
+      </Panel>
 
       <ConfirmDialog
         open={Boolean(deleteConfirm)}

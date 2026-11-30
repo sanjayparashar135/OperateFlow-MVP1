@@ -29,6 +29,7 @@ import {
   submitRequest,
 } from '../submission/submission-service.js'
 import { ESTIMATION_CATEGORIES } from '../estimation/categories.js'
+import { parseHistoricalSnapshot } from '../estimation/historical.js'
 
 interface IntakeRoutesOptions {
   prisma: PrismaClient
@@ -648,7 +649,23 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
       const requests = await options.prisma.intakeRequest.findMany({
         where,
         include: {
-          flows: { select: { assessmentStatus: true, platform: true } },
+          flows: {
+            select: {
+              assessmentStatus: true,
+              platform: true,
+              requestType: true,
+              values: true,
+              indicativeEstimationSnapshot: true,
+              assessment: {
+                select: {
+                  aiSuggestedTotal: true,
+                  status: true,
+                  finalizedAt: true,
+                },
+              },
+            },
+            orderBy: { sortOrder: 'asc' },
+          },
           serviceNowRecord: { select: { snowNumber: true } },
           jiraRecords: {
             select: { issueKey: true, estimatedEffortHours: true },
@@ -658,8 +675,72 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
         take: 50,
       })
 
-      const drafts = requests.filter((r) => r.status === 'DRAFT')
-      const submitted = requests.filter((r) => r.status !== 'DRAFT')
+      function mapRequestCard(item: (typeof requests)[number]) {
+        const projectValues = asRecord(item.projectValues)
+        const readiness = summarizeIntakeReadiness({
+          projectValues,
+          flows: item.flows.map((flow) => ({
+            platform: flow.platform,
+            requestType: flow.requestType,
+            values: asRecord(flow.values),
+          })),
+        })
+        const suggestedHours = item.flows.reduce((sum, flow) => {
+          const indicative = parseHistoricalSnapshot(
+            flow.indicativeEstimationSnapshot,
+          )
+          const fromAssessment = flow.assessment?.aiSuggestedTotal
+          const value = fromAssessment ?? indicative?.averageTotal ?? null
+          return sum + (value ?? 0)
+        }, 0)
+        const hasSuggested = item.flows.some((flow) => {
+          const indicative = parseHistoricalSnapshot(
+            flow.indicativeEstimationSnapshot,
+          )
+          return (
+            flow.assessment?.aiSuggestedTotal != null ||
+            indicative?.averageTotal != null
+          )
+        })
+
+        return {
+          id: item.id,
+          publicId: item.publicId,
+          status: item.status,
+          completenessPercent: item.completenessPercent,
+          addressedCount: readiness.addressedCount,
+          totalFieldCount: readiness.totalCount,
+          intakeReady: readiness.intakeReady,
+          totalEstimatedHours: item.totalEstimatedHours,
+          suggestedEffortHours: hasSuggested ? suggestedHours : null,
+          projectName:
+            typeof projectValues.projectName === 'string'
+              ? projectValues.projectName
+              : null,
+          expectedGoLiveDate:
+            typeof projectValues.expectedGoLiveDate === 'string'
+              ? projectValues.expectedGoLiveDate
+              : null,
+          platforms: [...new Set(item.flows.map((f) => f.platform))],
+          requestTypes: [...new Set(item.flows.map((f) => f.requestType))],
+          serviceNowNumber: item.serviceNowRecord?.snowNumber ?? null,
+          jiraIssueKeys: item.jiraRecords.map((j) => j.issueKey),
+          updatedAt: item.updatedAt,
+          submittedAt: item.submittedAt,
+        }
+      }
+
+      const cards = requests.map(mapRequestCard)
+      const drafts = cards.filter((r) => r.status === 'DRAFT')
+      const notStartedDrafts = drafts.filter((r) => r.addressedCount === 0)
+      const inProgressDrafts = drafts.filter((r) => r.addressedCount > 0)
+      const submitted = cards.filter((r) => r.status !== 'DRAFT')
+      const needsAssessment = submitted.filter((r) => r.status === 'SUBMITTED')
+      const inProgressAssessment = submitted.filter(
+        (r) =>
+          r.status === 'ASSESSMENT_IN_PROGRESS' ||
+          r.status === 'PARTIALLY_ESTIMATED',
+      )
       const pendingAssessment = submitted.filter(
         (r) =>
           r.status === 'SUBMITTED' || r.status === 'ASSESSMENT_IN_PROGRESS',
@@ -671,24 +752,15 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
         (r) => r.status === 'ESTIMATION_COMPLETE',
       )
 
-      const recent = requests.slice(0, 10).map((item) => ({
-        id: item.id,
-        publicId: item.publicId,
-        status: item.status,
-        completenessPercent: item.completenessPercent,
-        totalEstimatedHours: item.totalEstimatedHours,
-        projectName: asRecord(item.projectValues).projectName ?? null,
-        serviceNowNumber: item.serviceNowRecord?.snowNumber ?? null,
-        jiraIssueKeys: item.jiraRecords.map((j) => j.issueKey),
-        updatedAt: item.updatedAt,
-        submittedAt: item.submittedAt,
-      }))
-
       return {
         summary: {
           draftCount: drafts.length,
+          notStartedDraftCount: notStartedDrafts.length,
+          inProgressDraftCount: inProgressDrafts.length,
           submittedCount: submitted.length,
           pendingAssessmentCount: pendingAssessment.length,
+          needsAssessmentCount: needsAssessment.length,
+          inProgressAssessmentCount: inProgressAssessment.length,
           partiallyEstimatedCount: partiallyEstimated.length,
           estimationCompleteCount: estimationComplete.length,
           averageCompleteness:
@@ -704,9 +776,18 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
             (sum, item) => sum + (item.totalEstimatedHours ?? 0),
             0,
           ),
-          recentRequests: recent,
+          recentRequests: cards.slice(0, 12),
+          awaitingRequesterInput: inProgressDrafts.slice(0, 8),
+          notStartedDrafts: notStartedDrafts.slice(0, 8),
+          undergoingAssessment: [
+            ...needsAssessment,
+            ...inProgressAssessment,
+          ].slice(0, 8),
+          recentlyApproved: estimationComplete.slice(0, 8),
+          needsAssessment: needsAssessment.slice(0, 8),
+          assessmentsInProgress: inProgressAssessment.slice(0, 8),
           // Backward-compatible alias used by existing dashboard UI.
-          recentDrafts: recent.filter((item) => item.status === 'DRAFT'),
+          recentDrafts: drafts.slice(0, 10),
           roleView: perms.canAssessRequests
             ? 'architect'
             : perms.canCreateDraft
