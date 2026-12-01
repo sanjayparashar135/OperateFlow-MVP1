@@ -66,6 +66,14 @@ async function run() {
     const scenarios = await ensureEvaluationScenarioDataset(prisma)
     console.log(`Evaluation scenarios ready (${scenarios} scenarios)`)
 
+    const { ensureDemoDeliveryResources } = await import(
+      '../src/modules/delivery/demo-resources.js'
+    )
+    const resources = await ensureDemoDeliveryResources(prisma)
+    console.log(
+      `Demo delivery resources ready (${resources.resourcesUpserted} upserted, ${resources.baselinesRefreshed} baselines)`,
+    )
+
     console.log('Demo personas ready')
     console.log(
       'OperateFlow Administrator holds Administration, Observability, and AI improvement permissions.',

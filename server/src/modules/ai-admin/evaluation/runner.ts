@@ -214,6 +214,207 @@ async function runSingleAgentRequestAssessment(input: {
   }
 }
 
+async function runSingleAgentDeliveryEscalation(input: {
+  prisma: PrismaClient
+  env: Env
+  userId: string
+  runId: string
+  definition: ScenarioDefinition
+  runtimeOverrides?: {
+    promptVersion?: string
+    modelConfigVersion?: string
+  }
+  arm: string
+}) {
+  const { runDeliveryEscalationAgent } = await import(
+    '../../delivery/delivery-escalation-agent.js'
+  )
+  const { validateDeliveryEscalationOutput } = await import(
+    '../../delivery/delivery-escalation-schema.js'
+  )
+  const fixture = input.definition.deliveryEscalationFixture
+  if (!fixture) {
+    throw new Error(
+      'delivery_escalation scenarios require deliveryEscalationFixture in definition',
+    )
+  }
+
+  const client = createOpenAiClient(input.env)
+  const trace = await startTrace(input.prisma, {
+    correlationId: `eval-${input.runId}-${Date.now()}`,
+    userId: input.userId,
+    workflowName: 'evaluation_delivery_escalation',
+    executionType: input.arm === 'candidate' ? 'CANDIDATE_TEST' : 'EVALUATION',
+    evaluationRunId: input.runId,
+    agentName: 'DeliveryEscalationAgent',
+    promptVersion: input.runtimeOverrides?.promptVersion,
+    modelConfigVersion: input.runtimeOverrides?.modelConfigVersion,
+  })
+
+  try {
+    const agentOut = await runDeliveryEscalationAgent({
+      prisma: input.prisma,
+      env: input.env,
+      client,
+      traceId: trace.id,
+      mode: fixture.mode,
+      context: {
+        evaluationNote: input.definition.userMessages[0],
+        ...fixture.context,
+      },
+      forceDebugCapture: true,
+      runtimeOverrides: {
+        ...input.runtimeOverrides,
+        forceDebugCapture: true,
+      },
+    })
+
+    const validated = validateDeliveryEscalationOutput(agentOut.result)
+    if (!validated.ok) {
+      throw new Error(validated.errors.join('; '))
+    }
+
+    await finishTrace(input.prisma, trace.id, {
+      status: 'SUCCEEDED',
+      usdToCad: input.env.OPENAI_USD_TO_CAD,
+      agentName: 'DeliveryEscalationAgent',
+      promptVersion: agentOut.promptVersion,
+      modelConfigVersion: agentOut.modelConfigVersion,
+    })
+
+    const traceRow = await input.prisma.aiTrace.findUnique({
+      where: { id: trace.id },
+    })
+
+    return {
+      parsed: {
+        ...validated.result,
+        mode: fixture.mode,
+      },
+      assistantText: [
+        validated.result.technicalSummary,
+        validated.result.businessUpdate,
+      ].join('\n'),
+      traceId: trace.id,
+      estimatedCostCad: traceRow?.estimatedCostCad ?? 0,
+    }
+  } catch (error) {
+    await finishTrace(input.prisma, trace.id, {
+      status: 'FAILED',
+      usdToCad: input.env.OPENAI_USD_TO_CAD,
+      errorCategory: 'evaluation',
+    }).catch(() => undefined)
+    throw error
+  }
+}
+
+async function runSingleAgentDeliveryPlanning(input: {
+  prisma: PrismaClient
+  env: Env
+  userId: string
+  runId: string
+  definition: ScenarioDefinition
+  runtimeOverrides?: {
+    promptVersion?: string
+    modelConfigVersion?: string
+  }
+  arm: string
+}) {
+  const { runDeliveryPlanningAgent } = await import(
+    '../../delivery/delivery-planning-agent.js'
+  )
+  const { validateDeliveryPlanningOutput } = await import(
+    '../../delivery/delivery-planning-schema.js'
+  )
+  const fixture = input.definition.deliveryPlanningFixture
+  if (!fixture) {
+    throw new Error(
+      'delivery_planning scenarios require deliveryPlanningFixture in definition',
+    )
+  }
+
+  const client = createOpenAiClient(input.env)
+  const trace = await startTrace(input.prisma, {
+    correlationId: `eval-${input.runId}-${Date.now()}`,
+    userId: input.userId,
+    workflowName: 'evaluation_delivery_planning',
+    executionType: input.arm === 'candidate' ? 'CANDIDATE_TEST' : 'EVALUATION',
+    evaluationRunId: input.runId,
+    agentName: 'DeliveryPlanningAgent',
+    promptVersion: input.runtimeOverrides?.promptVersion,
+    modelConfigVersion: input.runtimeOverrides?.modelConfigVersion,
+  })
+
+  try {
+    const agentOut = await runDeliveryPlanningAgent({
+      prisma: input.prisma,
+      env: input.env,
+      client,
+      traceId: trace.id,
+      flowContext: {
+        evaluationNote: input.definition.userMessages[0],
+        ...(fixture.flowContext ?? {}),
+      },
+      rankedCandidates: fixture.eligibleCandidates,
+      defaultRecommendedResourceId: fixture.defaultRecommendedResourceId,
+      forceDebugCapture: true,
+      runtimeOverrides: {
+        ...input.runtimeOverrides,
+        forceDebugCapture: true,
+      },
+    })
+
+    const eligibleIds = fixture.eligibleCandidates.map((c) => c.resourceId)
+    const validated = validateDeliveryPlanningOutput(
+      agentOut.result,
+      eligibleIds,
+    )
+    if (!validated.ok) {
+      throw new Error(validated.errors.join('; '))
+    }
+
+    await finishTrace(input.prisma, trace.id, {
+      status: 'SUCCEEDED',
+      usdToCad: input.env.OPENAI_USD_TO_CAD,
+      agentName: 'DeliveryPlanningAgent',
+      promptVersion: agentOut.promptVersion,
+      modelConfigVersion: agentOut.modelConfigVersion,
+    })
+
+    const traceRow = await input.prisma.aiTrace.findUnique({
+      where: { id: trace.id },
+    })
+
+    const candidateDates = fixture.eligibleCandidates.flatMap((c) => [
+      c.availableStartDate,
+      c.proposedCompletionDate,
+    ])
+
+    return {
+      parsed: {
+        ...validated.result,
+        eligibleCandidateIds: eligibleIds,
+        eligibleCandidateNames: fixture.eligibleCandidates.map((c) => c.name),
+        candidateDates,
+      },
+      assistantText: [
+        validated.result.recommendationExplanation,
+        ...validated.result.considerations,
+        ...validated.result.risksOrDependencies,
+      ].join('\n'),
+      traceId: trace.id,
+      estimatedCostCad: traceRow?.estimatedCostCad ?? 0,
+    }
+  } catch (error) {
+    await finishTrace(input.prisma, trace.id, {
+      status: 'FAILED',
+      usdToCad: input.env.OPENAI_USD_TO_CAD,
+      errorCategory: 'evaluation',
+    }).catch(() => undefined)
+    throw error
+  }
+}
+
 async function executeScenario(input: {
   prisma: PrismaClient
   env: Env
@@ -357,6 +558,126 @@ async function executeScenario(input: {
         missingRequired: [],
         submissionReady: false,
         assessment: assessmentResult.parsed,
+      },
+    }
+  }
+
+  if (input.scenario.agentOrWorkflow === 'delivery_planning') {
+    const deliveryResult = await runSingleAgentDeliveryPlanning({
+      prisma: input.prisma,
+      env: input.env,
+      userId: input.userId,
+      runId: input.runId,
+      definition,
+      runtimeOverrides: input.runtimeOverrides,
+      arm: input.arm,
+    })
+    traceIds.push(deliveryResult.traceId)
+    transcript.push(
+      { role: 'USER', content: definition.userMessages[0]! },
+      {
+        role: 'ASSISTANT',
+        content: deliveryResult.assistantText,
+      },
+    )
+    llmCallCount = 1
+    estimatedCostCad = deliveryResult.estimatedCostCad
+
+    const score = scoreScenario({
+      definition,
+      intents: ['delivery_planning'],
+      assistantMessages: [deliveryResult.assistantText],
+      followUpQuestions: [],
+      actual: {
+        projectValues: definition.initialDraft?.projectValues ?? {},
+        flows: (definition.initialDraft?.flows ?? []).map((flow) => ({
+          platform: flow.platform,
+          requestType: flow.requestType,
+          values: flow.values ?? {},
+        })),
+        missingRequired: [],
+        submissionReady: false,
+        llmCallCount,
+        exchangeCount: 1,
+        deliveryPlanning: deliveryResult.parsed,
+      },
+    })
+
+    return {
+      score,
+      transcript,
+      traceIds,
+      latencyMs: Date.now() - startedAt,
+      estimatedCostCad,
+      llmCallCount,
+      exchangeCount: 1,
+      actual: {
+        intents: ['delivery_planning'],
+        projectValues: definition.initialDraft?.projectValues ?? {},
+        flows: definition.initialDraft?.flows ?? [],
+        missingRequired: [],
+        submissionReady: false,
+        deliveryPlanning: deliveryResult.parsed,
+      },
+    }
+  }
+
+  if (input.scenario.agentOrWorkflow === 'delivery_escalation') {
+    const escalationResult = await runSingleAgentDeliveryEscalation({
+      prisma: input.prisma,
+      env: input.env,
+      userId: input.userId,
+      runId: input.runId,
+      definition,
+      runtimeOverrides: input.runtimeOverrides,
+      arm: input.arm,
+    })
+    traceIds.push(escalationResult.traceId)
+    transcript.push(
+      { role: 'USER', content: definition.userMessages[0]! },
+      {
+        role: 'ASSISTANT',
+        content: escalationResult.assistantText,
+      },
+    )
+    llmCallCount = 1
+    estimatedCostCad = escalationResult.estimatedCostCad
+
+    const score = scoreScenario({
+      definition,
+      intents: ['delivery_escalation'],
+      assistantMessages: [escalationResult.assistantText],
+      followUpQuestions: [],
+      actual: {
+        projectValues: definition.initialDraft?.projectValues ?? {},
+        flows: (definition.initialDraft?.flows ?? []).map((flow) => ({
+          platform: flow.platform,
+          requestType: flow.requestType,
+          values: flow.values ?? {},
+        })),
+        missingRequired: [],
+        submissionReady: false,
+        llmCallCount,
+        exchangeCount: 1,
+        deliveryEscalation: escalationResult.parsed,
+      },
+    })
+
+    return {
+      score,
+      transcript,
+      traceIds,
+      latencyMs: Date.now() - startedAt,
+      estimatedCostCad,
+      llmCallCount,
+      exchangeCount: 1,
+      actual: {
+        intents: ['delivery_escalation'],
+        projectValues: definition.initialDraft?.projectValues ?? {},
+        flows: definition.initialDraft?.flows ?? [],
+        missingRequired: [],
+        submissionReady: false,
+        deliveryEscalation: escalationResult.parsed,
       },
     }
   }

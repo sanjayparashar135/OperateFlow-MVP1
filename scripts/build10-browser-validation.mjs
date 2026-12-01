@@ -160,12 +160,26 @@ async function getSessionCookie(page) {
   return cookies.map((c) => `${c.name}=${c.value}`).join('; ')
 }
 
+async function cleanupFixture(requestId, cookie) {
+  if (!requestId) return
+  try {
+    await api(`/api/v1/admin/demo-data/business-requests/${requestId}/delete`, {
+      method: 'POST',
+      cookie,
+    })
+  } catch (error) {
+    console.warn(`Fixture cleanup failed for ${requestId}: ${error.message}`)
+  }
+}
+
 async function main() {
   const health = await fetch(`${API_URL}/api/v1/health`)
   if (!health.ok) throw new Error(`API unhealthy: ${health.status}`)
 
   const browser = await chromium.launch({ headless: true })
   const results = []
+  const createdRequestIds = []
+  let adminCookie = ''
 
   // --- Scenario A: approve ---
   {
@@ -183,6 +197,7 @@ async function main() {
       requestId = prepared.requestId
       flowId = prepared.flowId
       publicId = prepared.publicId
+      createdRequestIds.push(requestId)
     } catch (error) {
       results.push({ scenario: 'A', ok: false, error: `prepare failed: ${error.message}` })
       await context.close()
@@ -221,6 +236,7 @@ async function main() {
     await enterAsPersona(page, 'Requester')
     let cookie = await getSessionCookie(page)
     const prepared = await prepareSubmittedFlow(cookie, 'B')
+    createdRequestIds.push(prepared.requestId)
     await enterAsPersona(page, 'Solution Architect')
     cookie = await getSessionCookie(page)
     await finalizeAsArchitect(cookie, prepared.flowId)
@@ -278,6 +294,7 @@ async function main() {
     await enterAsPersona(page, 'Requester')
     let cookie = await getSessionCookie(page)
     const prepared = await prepareSubmittedFlow(cookie, 'C')
+    createdRequestIds.push(prepared.requestId)
     await enterAsPersona(page, 'Solution Architect')
     cookie = await getSessionCookie(page)
     await finalizeAsArchitect(cookie, prepared.flowId)
@@ -308,9 +325,21 @@ async function main() {
     await context.close()
   }
 
+  // Reliable cleanup via Administrator demo-data deletion.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORTS[1] })
+    const page = await context.newPage()
+    await enterAsPersona(page, 'OperateFlow Administrator')
+    adminCookie = await getSessionCookie(page)
+    for (const id of createdRequestIds) {
+      await cleanupFixture(id, adminCookie)
+    }
+    await context.close()
+  }
+
   await browser.close()
   const reportPath = path.join(OUT_DIR, 'report.json')
-  fs.writeFileSync(reportPath, JSON.stringify({ at: new Date().toISOString(), results }, null, 2))
+  fs.writeFileSync(reportPath, JSON.stringify({ at: new Date().toISOString(), results, cleanedIds: createdRequestIds }, null, 2))
   console.log(JSON.stringify({ ok: results.every((r) => r.ok), results, reportPath }, null, 2))
 }
 

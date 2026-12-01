@@ -14,6 +14,8 @@ export function formatRoleLabel(role: AuthUser['role'] | string): string {
       return 'Development Lead'
     case 'DEVELOPER':
       return 'Developer'
+    case 'OPERATIONS_LEAD':
+      return 'Operations Lead'
     default:
       return role
   }

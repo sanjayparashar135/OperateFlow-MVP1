@@ -78,6 +78,23 @@ export function bootstrapConfigDefinitions(env: Env): Array<{
       maxOutputTokens: env.OPENAI_MAX_OUTPUT_TOKENS,
       description: 'Bootstrap RequestAssessmentAgent model configuration.',
     },
+    {
+      agentId: AGENT_IDS.DELIVERY_PLANNING,
+      version: 'config-v1',
+      model: env.OPENAI_PRIMARY_MODEL,
+      reasoningEffort: env.OPENAI_REASONING_EFFORT,
+      maxOutputTokens: env.OPENAI_MAX_OUTPUT_TOKENS,
+      description: 'Bootstrap DeliveryPlanningAgent model configuration.',
+    },
+    {
+      agentId: AGENT_IDS.DELIVERY_ESCALATION,
+      version: 'config-v1',
+      model: env.OPENAI_PRIMARY_MODEL,
+      reasoningEffort: 'low',
+      maxOutputTokens: env.OPENAI_MAX_OUTPUT_TOKENS,
+      description:
+        'Bootstrap DeliveryEscalationAgent model configuration (low reasoning effort).',
+    },
   ]
 }
 

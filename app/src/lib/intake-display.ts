@@ -44,6 +44,15 @@ export function formatTechnology(platform: string | null | undefined): string {
   return platform
 }
 
+/** Compact technology label for dense tables and schedule rows. */
+export function formatTechnologyAbbrev(
+  platform: string | null | undefined,
+): string {
+  if (!platform || platform === 'UNKNOWN') return 'TBD'
+  if (platform === 'OIC' || platform === 'OMFT') return platform
+  return platform
+}
+
 export function formatRequestType(requestType: string | null | undefined): string {
   if (!requestType || requestType === 'UNKNOWN') return 'TBD'
   if (requestType === 'NEW') return 'New development'

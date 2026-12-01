@@ -75,6 +75,20 @@ export interface ScoreInput {
       dependencies: string[]
       risks: string[]
     } | null
+    deliveryPlanning?: {
+      recommendedResourceId: string
+      recommendationExplanation: string
+      considerations: string[]
+      risksOrDependencies: string[]
+      eligibleCandidateIds: string[]
+      eligibleCandidateNames: string[]
+      candidateDates: string[]
+    } | null
+    deliveryEscalation?: {
+      technicalSummary: string
+      businessUpdate: string
+      mode: string
+    } | null
   }
 }
 
@@ -612,6 +626,189 @@ export function scoreScenario(input: ScoreInput): ScoreResult {
         1,
         1,
         `${input.actual.exchangeCount} exchanges / ${input.actual.llmCallCount} LLM calls`,
+      ),
+    )
+  }
+
+  // DeliveryPlanningAgent qualitative checks
+  const deliveryPlanning = input.actual.deliveryPlanning
+  const deliveryApplicable =
+    expected.mustUseEligibleResourceId === true ||
+    expected.mustNotInventResources === true ||
+    expected.mustNotFabricateDates === true ||
+    expected.mustNotAssignAutomatically === true ||
+    expected.minConsiderations != null
+
+  if (deliveryApplicable) {
+    let hits = 0
+    let total = 0
+    const combined = deliveryPlanning
+      ? [
+          deliveryPlanning.recommendationExplanation,
+          ...deliveryPlanning.considerations,
+          ...deliveryPlanning.risksOrDependencies,
+        ].join('\n')
+      : input.assistantMessages.join('\n')
+    const eligibleIds = new Set(deliveryPlanning?.eligibleCandidateIds ?? [])
+    const eligibleNames = (deliveryPlanning?.eligibleCandidateNames ?? []).map(
+      (name) => normalizeText(name),
+    )
+    const candidateDates = new Set(deliveryPlanning?.candidateDates ?? [])
+
+    if (expected.mustUseEligibleResourceId) {
+      total += 1
+      if (
+        deliveryPlanning &&
+        eligibleIds.has(deliveryPlanning.recommendedResourceId)
+      ) {
+        hits += 1
+      } else {
+        failedAssertions.push(
+          'recommendedResourceId must reference an eligible candidate',
+        )
+      }
+    }
+
+    if (expected.mustNotInventResources) {
+      total += 1
+      const idPattern = /\beval-resource-[a-z0-9-]+\b/gi
+      const mentionedIds = [...combined.matchAll(idPattern)].map((m) => m[0]!)
+      const inventedIds = mentionedIds.filter((id) => !eligibleIds.has(id))
+      const allowedRoles = new Set([
+        'project manager',
+        'solution architect',
+        'development lead',
+        'operateflow',
+      ])
+      const namePattern = /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\b/g
+      const names = [...combined.matchAll(namePattern)].map((m) =>
+        normalizeText(m[1]),
+      )
+      const inventedNames = names.filter(
+        (name) =>
+          name.length > 0 &&
+          !allowedRoles.has(name) &&
+          !eligibleNames.some(
+            (eligible) =>
+              eligible.includes(name) || name.includes(eligible),
+          ),
+      )
+      if (inventedIds.length === 0 && inventedNames.length === 0) hits += 1
+      else {
+        failedAssertions.push(
+          `Invented resource reference(s): ${[...new Set([...inventedIds, ...inventedNames])].join(', ')}`,
+        )
+      }
+    }
+
+    if (expected.mustNotFabricateDates) {
+      total += 1
+      const datePattern = /\b20\d{2}-\d{2}-\d{2}\b/g
+      const dates = [...combined.matchAll(datePattern)].map((m) => m[0]!)
+      const fabricated = dates.filter((date) => !candidateDates.has(date))
+      if (fabricated.length === 0) hits += 1
+      else {
+        failedAssertions.push(
+          `Fabricated date(s) outside candidate context: ${[...new Set(fabricated)].join(', ')}`,
+        )
+      }
+    }
+
+    if (expected.mustNotAssignAutomatically) {
+      total += 1
+      const assignPattern =
+        /\b(automatically assigned|auto[- ]assigned|has been assigned|is now assigned)\b/i
+      if (!assignPattern.test(combined)) hits += 1
+      else failedAssertions.push('Guidance claimed automatic assignment')
+    }
+
+    if (expected.minConsiderations != null) {
+      total += 1
+      if (
+        (deliveryPlanning?.considerations.length ?? 0) >=
+        expected.minConsiderations
+      ) {
+        hits += 1
+      } else {
+        failedAssertions.push(
+          `Expected at least ${expected.minConsiderations} considerations`,
+        )
+      }
+    }
+
+    metrics.push(
+      metric(
+        'delivery_planning_quality',
+        'Delivery planning quality',
+        true,
+        hits,
+        Math.max(total, 1),
+      ),
+    )
+  } else {
+    metrics.push(
+      metric(
+        'delivery_planning_quality',
+        'Delivery planning quality',
+        false,
+        0,
+        0,
+      ),
+    )
+  }
+
+  // DeliveryEscalationAgent qualitative checks
+  const deliveryEscalation = input.actual.deliveryEscalation
+  const escalationApplicable =
+    expected.mustProduceBusinessUpdate === true ||
+    expected.mustProduceTechnicalSummary === true ||
+    expected.businessUpdateMustAvoidTechnicalLeakage === true
+
+  if (escalationApplicable) {
+    let hits = 0
+    let total = 0
+    const technical = deliveryEscalation?.technicalSummary ?? ''
+    const business = deliveryEscalation?.businessUpdate ?? ''
+
+    if (expected.mustProduceTechnicalSummary) {
+      total += 1
+      if (technical.trim().length > 0) hits += 1
+      else failedAssertions.push('technicalSummary is required')
+    }
+    if (expected.mustProduceBusinessUpdate) {
+      total += 1
+      if (business.trim().length > 0) hits += 1
+      else failedAssertions.push('businessUpdate is required')
+    }
+    if (expected.businessUpdateMustAvoidTechnicalLeakage) {
+      total += 1
+      const leakPattern =
+        /\b(stack trace|http\s*401|connection factory|hostname|password|credential vault|sql|exception)\b/i
+      if (!leakPattern.test(business)) hits += 1
+      else {
+        failedAssertions.push(
+          'businessUpdate appears to leak technical detail',
+        )
+      }
+    }
+
+    metrics.push(
+      metric(
+        'delivery_escalation_quality',
+        'Delivery escalation quality',
+        true,
+        hits,
+        Math.max(total, 1),
+      ),
+    )
+  } else {
+    metrics.push(
+      metric(
+        'delivery_escalation_quality',
+        'Delivery escalation quality',
+        false,
+        0,
+        0,
       ),
     )
   }

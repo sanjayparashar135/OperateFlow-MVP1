@@ -1,0 +1,60 @@
+{
+  "at": "2026-11-30T20:06:35.630Z",
+  "results": [
+    {
+      "scenario": "OIC-assign",
+      "ok": true,
+      "publicId": "OF-REQ-00048",
+      "recommendedId": "cmx3nve7j000ldw7uk1jedg24"
+    },
+    {
+      "scenario": "demo-reset",
+      "ok": true,
+      "preview": {
+        "environment": {
+          "nodeEnv": "development",
+          "authMode": "demo",
+          "databaseUrl": "postgresql://operateflow:operateflow_dev_password@127.0.0.1:5432/operateflow?schema=public",
+          "host": "127.0.0.1",
+          "dbName": "operateflow"
+        },
+        "confirmationPhrase": "RESET DEMO RESOURCE ALLOCATIONS",
+        "counts": {
+          "allocationsAffected": 1,
+          "requestsAffected": 1,
+          "resourcesBecomingAvailable": 1
+        },
+        "resourcesBecomingAvailable": [
+          "Riley Developer"
+        ],
+        "requests": [
+          {
+            "requestId": "cmx3p7av2002bw87ukz879lhw",
+            "publicId": "OF-REQ-00048",
+            "allocationTitle": "OF-REQ-00048 / INT-001",
+            "resourceName": "Riley Developer",
+            "startDate": "2026-11-30",
+            "endDate": "2026-12-28"
+          }
+        ],
+        "willClear": [
+          "Demo-eligible delivery assignments",
+          "Associated delivery plans (reset to unplanned)",
+          "Active planning recommendations for affected flows",
+          "Assignment fields on Jira/ServiceNow staging for affected items"
+        ],
+        "willPreserve": [
+          "Business requests and approvals",
+          "Finalized estimates and versions",
+          "Architect assessments",
+          "Intake conversations",
+          "AI traces",
+          "Fictional baseline workload and leave",
+          "Resource directory profiles",
+          "Historical assignment events"
+        ],
+        "requestId": "a636c565-2e35-4a83-b04b-cda85878391f"
+      }
+    }
+  ]
+}

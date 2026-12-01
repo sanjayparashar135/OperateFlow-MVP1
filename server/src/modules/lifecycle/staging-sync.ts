@@ -1,7 +1,11 @@
 import type { Prisma } from '../../generated/prisma/client.js'
-import type { IntakeRequestStatus } from '../../generated/prisma/client.js'
+import type {
+  FlowExecutionStage,
+  IntakeRequestStatus,
+} from '../../generated/prisma/client.js'
 import type { PrismaClient } from '../../db/prisma.js'
 import {
+  jiraStatusForExecution,
   jiraStatusForRequest,
   serviceNowStatusForRequest,
 } from './status.js'
@@ -54,6 +58,21 @@ export async function syncStagingStatusesForRequest(
     status: IntakeRequestStatus
     comment?: string | null
     authorId?: string | null
+    /** When true, mark ServiceNow Closed (delivery complete for all flows). */
+    closeServiceNow?: boolean
+    /**
+     * Optional per-flow execution overlays. When provided, Jira status is
+     * derived from execution stage rather than assessment status.
+     */
+    flowExecution?: Array<{
+      flowId: string
+      stage: FlowExecutionStage
+      isBlocked?: boolean
+      /** Close this flow's Jira record (Done). */
+      closeJira?: boolean
+    }>
+    /** Request-level blocked overlay for ServiceNow. */
+    isBlocked?: boolean
   },
 ) {
   const request = await prisma.intakeRequest.findUniqueOrThrow({
@@ -67,10 +86,19 @@ export async function syncStagingStatusesForRequest(
     },
   })
 
+  const executionByFlow = new Map(
+    (input.flowExecution ?? []).map((row) => [row.flowId, row]),
+  )
+
   if (request.serviceNowRecord) {
+    const snStatus = input.closeServiceNow
+      ? 'Closed'
+      : serviceNowStatusForRequest(input.status, {
+          isBlocked: input.isBlocked === true,
+        })
     await prisma.serviceNowStg.update({
       where: { id: request.serviceNowRecord.id },
-      data: { status: serviceNowStatusForRequest(input.status) },
+      data: { status: snStatus },
     })
     if (input.comment) {
       await appendStagingComment(prisma, {
@@ -84,19 +112,33 @@ export async function syncStagingStatusesForRequest(
 
   for (const flow of request.flows) {
     if (!flow.jiraRecord) continue
+    const overlay = executionByFlow.get(flow.id)
+    let jiraStatus: string
+    if (overlay?.closeJira) {
+      jiraStatus = 'Done'
+    } else if (overlay) {
+      jiraStatus = jiraStatusForExecution(
+        overlay.stage,
+        overlay.isBlocked === true,
+      )
+    } else {
+      jiraStatus = jiraStatusForRequest(input.status, flow.assessmentStatus)
+    }
     await prisma.jiraStg.update({
       where: { id: flow.jiraRecord.id },
-      data: {
-        status: jiraStatusForRequest(input.status, flow.assessmentStatus),
-      },
+      data: { status: jiraStatus },
     })
     if (input.comment) {
-      await appendStagingComment(prisma, {
-        requestId: request.id,
-        jiraId: flow.jiraRecord.id,
-        body: input.comment,
-        authorId: input.authorId,
-      })
+      // Only attach comment to flows that are part of this sync overlay,
+      // or to all flows when no overlay was provided (legacy behavior).
+      if (!input.flowExecution || overlay) {
+        await appendStagingComment(prisma, {
+          requestId: request.id,
+          jiraId: flow.jiraRecord.id,
+          body: input.comment,
+          authorId: input.authorId,
+        })
+      }
     }
   }
 }

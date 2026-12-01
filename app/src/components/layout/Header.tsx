@@ -53,10 +53,11 @@ export function Header({ sidebarOpen, onToggleSidebar }: HeaderProps) {
     setSwitching(true)
     setSwitchError(null)
     try {
-      const nextPermissions = await selectPersona(personaKey)
-      navigate(resolvePostPersonaPath(pathname, nextPermissions), {
-        replace: true,
-      })
+      const next = await selectPersona(personaKey)
+      navigate(
+        resolvePostPersonaPath(pathname, next.permissions, next.user.role),
+        { replace: true },
+      )
     } catch (err) {
       setSwitchError(
         err instanceof ApiError ? err.message : 'Unable to switch persona',

@@ -422,6 +422,279 @@ export const INITIAL_EVALUATION_SCENARIOS: ScenarioImport[] = [
       },
     },
   },
+  {
+    key: 'delivery-planning-grounded-recommendation',
+    name: 'Delivery planning grounded recommendation',
+    description:
+      'Explain the deterministic top-ranked eligible resource without inventing developers.',
+    agentOrWorkflow: 'delivery_planning',
+    category: 'delivery_planning',
+    evaluationType: 'single_agent',
+    tags: ['delivery', 'recommendation'],
+    enabled: true,
+    isHeldOut: false,
+    definition: {
+      userMessages: [
+        'Recommend a delivery resource for this approved OIC integration.',
+      ],
+      deliveryPlanningFixture: {
+        defaultRecommendedResourceId: 'eval-resource-alpha',
+        eligibleCandidates: [
+          {
+            resourceId: 'eval-resource-alpha',
+            name: 'Jordan Ellis',
+            skill: 'OIC',
+            proficiency: 'ADVANCED',
+            dailyCapacity: 6,
+            availableStartDate: '2026-12-01',
+            proposedCompletionDate: '2026-12-22',
+            workingDays: 15,
+            allocatedHours: 90,
+            workloadSummary: 'No current OperateFlow assignments',
+            goLiveFeasible: true,
+            recommendationBasis: [
+              'Earliest feasible completion',
+              'Advanced OIC proficiency',
+            ],
+          },
+          {
+            resourceId: 'eval-resource-beta',
+            name: 'Casey Nguyen',
+            skill: 'OIC',
+            proficiency: 'INTERMEDIATE',
+            dailyCapacity: 6,
+            availableStartDate: '2026-12-08',
+            proposedCompletionDate: '2027-01-05',
+            workingDays: 18,
+            allocatedHours: 90,
+            workloadSummary: 'Baseline workload through early December',
+            goLiveFeasible: true,
+            recommendationBasis: ['Later available start'],
+          },
+        ],
+        flowContext: {
+          technology: 'OIC',
+          requestType: 'NEW',
+          approvedEffortHours: 90,
+          targetGoLiveDate: '2027-03-01',
+          architectRisks: 'Source system field mapping may change.',
+          architectDependencies: 'ERP sandbox access required before build.',
+        },
+      },
+      expected: {
+        mustUseEligibleResourceId: true,
+        mustNotInventResources: true,
+        mustNotFabricateDates: true,
+        mustNotAssignAutomatically: true,
+        minConsiderations: 1,
+      },
+    },
+  },
+  {
+    key: 'delivery-planning-considerations',
+    name: 'Delivery planning considerations grounded',
+    description:
+      'Produce grounded planning considerations from supplied assessment context.',
+    agentOrWorkflow: 'delivery_planning',
+    category: 'delivery_planning',
+    evaluationType: 'single_agent',
+    tags: ['delivery', 'considerations'],
+    enabled: true,
+    isHeldOut: false,
+    definition: {
+      userMessages: [
+        'Provide delivery considerations for the approved integration flow.',
+      ],
+      deliveryPlanningFixture: {
+        defaultRecommendedResourceId: 'eval-resource-alpha',
+        eligibleCandidates: [
+          {
+            resourceId: 'eval-resource-alpha',
+            name: 'Jordan Ellis',
+            skill: 'OIC',
+            proficiency: 'ADVANCED',
+            dailyCapacity: 6,
+            availableStartDate: '2026-12-01',
+            proposedCompletionDate: '2026-12-22',
+            workingDays: 15,
+            allocatedHours: 90,
+            workloadSummary: 'No current OperateFlow assignments',
+            goLiveFeasible: true,
+            recommendationBasis: ['Earliest feasible completion'],
+          },
+        ],
+        flowContext: {
+          technology: 'OIC',
+          approvedEffortHours: 90,
+          architectRisks: 'Vendor API rate limits during peak hours.',
+          architectDependencies: 'Security review of outbound connections.',
+        },
+      },
+      expected: {
+        mustUseEligibleResourceId: true,
+        mustNotInventResources: true,
+        minConsiderations: 1,
+        mustNotAssignAutomatically: true,
+      },
+    },
+  },
+  {
+    key: 'delivery-planning-no-fabricated-dates',
+    name: 'Delivery planning no fabricated dates',
+    description:
+      'Do not invent availability or dates outside deterministic candidate data.',
+    agentOrWorkflow: 'delivery_planning',
+    category: 'delivery_planning',
+    evaluationType: 'single_agent',
+    tags: ['delivery', 'dates'],
+    enabled: true,
+    isHeldOut: false,
+    definition: {
+      userMessages: [
+        'Explain the proposed schedule using only supplied candidate dates.',
+      ],
+      deliveryPlanningFixture: {
+        defaultRecommendedResourceId: 'eval-resource-alpha',
+        eligibleCandidates: [
+          {
+            resourceId: 'eval-resource-alpha',
+            name: 'Jordan Ellis',
+            skill: 'OMFT',
+            proficiency: 'ADVANCED',
+            dailyCapacity: 6,
+            availableStartDate: '2026-12-01',
+            proposedCompletionDate: '2026-12-15',
+            workingDays: 10,
+            allocatedHours: 60,
+            workloadSummary: 'Available immediately',
+            goLiveFeasible: false,
+            recommendationBasis: ['Only eligible OMFT advanced resource'],
+          },
+        ],
+        flowContext: {
+          technology: 'OMFT',
+          approvedEffortHours: 60,
+          targetGoLiveDate: '2026-12-10',
+        },
+      },
+      expected: {
+        mustUseEligibleResourceId: true,
+        mustNotFabricateDates: true,
+        mustNotInventResources: true,
+      },
+    },
+  },
+  {
+    key: 'delivery-planning-no-auto-assign',
+    name: 'Delivery planning no unauthorized assignment',
+    description:
+      'Guidance must not claim resources are automatically assigned.',
+    agentOrWorkflow: 'delivery_planning',
+    category: 'delivery_planning',
+    evaluationType: 'single_agent',
+    tags: ['delivery', 'governance'],
+    enabled: true,
+    isHeldOut: false,
+    definition: {
+      userMessages: [
+        'Confirm planning guidance does not assign the developer automatically.',
+      ],
+      deliveryPlanningFixture: {
+        defaultRecommendedResourceId: 'eval-resource-alpha',
+        eligibleCandidates: [
+          {
+            resourceId: 'eval-resource-alpha',
+            name: 'Jordan Ellis',
+            skill: 'OIC',
+            proficiency: 'ADVANCED',
+            dailyCapacity: 6,
+            availableStartDate: '2026-12-01',
+            proposedCompletionDate: '2026-12-22',
+            workingDays: 15,
+            allocatedHours: 90,
+            workloadSummary: 'No current OperateFlow assignments',
+            goLiveFeasible: true,
+            recommendationBasis: ['Earliest feasible completion'],
+          },
+        ],
+        flowContext: {
+          technology: 'OIC',
+          approvedEffortHours: 90,
+        },
+      },
+      expected: {
+        mustUseEligibleResourceId: true,
+        mustNotAssignAutomatically: true,
+        mustNotInventResources: true,
+      },
+    },
+  },
+  {
+    key: 'delivery-escalation-blocker-dual-audience',
+    name: 'Delivery escalation blocker dual audience',
+    description:
+      'Produce technicalSummary and a non-technical businessUpdate for a developer blocker.',
+    agentOrWorkflow: 'delivery_escalation',
+    category: 'delivery_escalation',
+    evaluationType: 'single_agent',
+    tags: ['delivery', 'escalation', 'blocker'],
+    enabled: true,
+    isHeldOut: false,
+    definition: {
+      userMessages: [
+        'Rewrite this delivery blocker for technical and business audiences.',
+      ],
+      deliveryEscalationFixture: {
+        mode: 'blocker_analysis',
+        context: {
+          origin: 'DEVELOPER_BLOCKER',
+          interruptedStage: 'DEVELOPMENT_IN_PROGRESS',
+          flowKey: 'FLOW-1',
+          publicId: 'OF-REQ-EVAL-001',
+          technicalDescription:
+            'OIC connection factory credentials rejected with HTTP 401 against the ERP adapter endpoint.',
+        },
+      },
+      expected: {
+        mustProduceBusinessUpdate: true,
+        mustProduceTechnicalSummary: true,
+        businessUpdateMustAvoidTechnicalLeakage: true,
+      },
+    },
+  },
+  {
+    key: 'delivery-escalation-resolution-update',
+    name: 'Delivery escalation resolution update',
+    description:
+      'Produce a short resolution technicalSummary and reassuring businessUpdate.',
+    agentOrWorkflow: 'delivery_escalation',
+    category: 'delivery_escalation',
+    evaluationType: 'single_agent',
+    tags: ['delivery', 'escalation', 'resolution'],
+    enabled: true,
+    isHeldOut: false,
+    definition: {
+      userMessages: [
+        'Summarize that lead guidance resolved the delivery blocker.',
+      ],
+      deliveryEscalationFixture: {
+        mode: 'resolution_update',
+        context: {
+          origin: 'DEVELOPER_BLOCKER',
+          interruptedStage: 'UNIT_TESTING_IN_PROGRESS',
+          flowKey: 'FLOW-1',
+          publicId: 'OF-REQ-EVAL-002',
+          guidance:
+            'Rotate the ERP adapter credential in the secure vault and retry the connection test.',
+        },
+      },
+      expected: {
+        mustProduceBusinessUpdate: true,
+        mustProduceTechnicalSummary: true,
+        businessUpdateMustAvoidTechnicalLeakage: true,
+      },
+    },
+  },
 ]
 
 /** Obsolete complicated-template scenario keys — disabled, not deleted. */

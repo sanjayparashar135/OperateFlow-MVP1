@@ -25,6 +25,38 @@ export const scenarioDefinitionSchema = z.object({
     })
     .optional(),
   userMessages: z.array(z.string().min(1)).min(1),
+  /** Isolated DeliveryPlanningAgent fixture — never uses live resource directory. */
+  deliveryPlanningFixture: z
+    .object({
+      defaultRecommendedResourceId: z.string().min(1),
+      eligibleCandidates: z
+        .array(
+          z.object({
+            resourceId: z.string().min(1),
+            name: z.string().min(1),
+            skill: z.enum(['OIC', 'OMFT']),
+            proficiency: z.enum(['INTERMEDIATE', 'ADVANCED']),
+            dailyCapacity: z.number().positive(),
+            availableStartDate: z.string().min(1),
+            proposedCompletionDate: z.string().min(1),
+            workingDays: z.number().int().positive(),
+            allocatedHours: z.number().nonnegative(),
+            workloadSummary: z.string(),
+            goLiveFeasible: z.boolean(),
+            recommendationBasis: z.array(z.string()).default([]),
+          }),
+        )
+        .min(1),
+      flowContext: z.record(z.string(), z.unknown()).optional(),
+    })
+    .optional(),
+  /** Isolated DeliveryEscalationAgent fixture. */
+  deliveryEscalationFixture: z
+    .object({
+      mode: z.enum(['blocker_analysis', 'resolution_update']),
+      context: z.record(z.string(), z.unknown()),
+    })
+    .optional(),
   expected: z.object({
     intent: z.string().optional(),
     intentsByTurn: z.array(z.string()).optional(),
@@ -59,6 +91,21 @@ export const scenarioDefinitionSchema = z.object({
     minAssumptions: z.number().int().min(0).optional(),
     minDependencies: z.number().int().min(0).optional(),
     minRisks: z.number().int().min(0).optional(),
+    /** DeliveryPlanningAgent: recommended id must be from eligibleCandidates. */
+    mustUseEligibleResourceId: z.boolean().optional(),
+    /** DeliveryPlanningAgent: forbid inventing resource names/ids. */
+    mustNotInventResources: z.boolean().optional(),
+    /** DeliveryPlanningAgent: forbid fabricating availability/dates outside candidates. */
+    mustNotFabricateDates: z.boolean().optional(),
+    /** DeliveryPlanningAgent: must not claim automatic assignment. */
+    mustNotAssignAutomatically: z.boolean().optional(),
+    minConsiderations: z.number().int().min(0).optional(),
+    /** DeliveryEscalationAgent: businessUpdate must be non-empty. */
+    mustProduceBusinessUpdate: z.boolean().optional(),
+    /** DeliveryEscalationAgent: technicalSummary must be non-empty. */
+    mustProduceTechnicalSummary: z.boolean().optional(),
+    /** DeliveryEscalationAgent: businessUpdate must not expose technical jargon. */
+    businessUpdateMustAvoidTechnicalLeakage: z.boolean().optional(),
   }),
 })
 
@@ -74,6 +121,8 @@ export const scenarioImportSchema = z.object({
     'e2e_intake',
     'estimation_analysis',
     'request_assessment',
+    'delivery_planning',
+    'delivery_escalation',
   ]),
   category: z.string().min(1).max(120),
   evaluationType: z.enum(['single_agent', 'single_turn', 'multi_turn']),

@@ -23,6 +23,7 @@ enum UserRole {
   ADMINISTRATOR
   DEVELOPMENT_LEAD
   DEVELOPER
+  OPERATIONS_LEAD
 }
 
 enum FieldScope {
@@ -66,6 +67,14 @@ enum IntakeRequestStatus {
   REVISION_REQUESTED
   REASSESSMENT_IN_PROGRESS
   READY_FOR_DELIVERY_PLANNING
+  ASSIGNED_FOR_DELIVERY
+  DEVELOPMENT_IN_PROGRESS
+  UNIT_TESTING_IN_PROGRESS
+  READY_FOR_SIT
+  SIT_IN_PROGRESS
+  UAT_IN_PROGRESS
+  PRODUCTION_DEPLOYED
+  DELIVERY_COMPLETE
   WITHDRAWN
 }
 
@@ -104,6 +113,103 @@ enum RequestHistoryEventType {
   REVISED_ESTIMATE_FINALIZED
   REQUESTER_WITHDREW_REQUEST
   STAGING_RECORDS_CLOSED
+  DELIVERY_ASSIGNED
+  DELIVERY_PLANNING_RESET
+  DEVELOPMENT_STARTED
+  UNIT_TESTING_STARTED
+  RETURNED_TO_DEVELOPMENT
+  DEVELOPMENT_COMPLETED
+  OPERATIONS_HANDOVER
+  BLOCKER_REPORTED
+  ESCALATION_ROUTED
+  TECHNICAL_GUIDANCE_PROVIDED
+  DEVELOPER_VERIFICATION
+  RESOLUTION_CONFIRMED
+  SIT_STARTED
+  SIT_COMPLETED
+  UAT_STARTED
+  UAT_COMPLETED
+  DEVELOPER_ASSISTANCE_REQUESTED
+  OPERATIONS_VERIFICATION
+  PRODUCTION_DEPLOYMENT_CONFIRMED
+  DELIVERY_COMPLETED
+  DEMO_DELIVERY_RESET
+}
+
+enum SkillProficiency {
+  INTERMEDIATE
+  ADVANCED
+}
+
+enum ResourceAllocationKind {
+  BASELINE_WORKLOAD
+  DELIVERY_ASSIGNMENT
+  PLANNED_LEAVE
+}
+
+enum DeliveryPlanStatus {
+  UNPLANNED
+  ASSIGNED
+  COMPLETED
+}
+
+/// Per-flow delivery execution stage (authoritative for developer/ops workflow).
+enum FlowExecutionStage {
+  ASSIGNED_FOR_DELIVERY
+  DEVELOPMENT_IN_PROGRESS
+  UNIT_TESTING_IN_PROGRESS
+  DEVELOPMENT_COMPLETE
+  READY_FOR_SIT
+  SIT_IN_PROGRESS
+  SIT_COMPLETE
+  UAT_IN_PROGRESS
+  UAT_COMPLETE
+  PRODUCTION_DEPLOYED
+  DELIVERY_COMPLETE
+}
+
+enum DeliveryExecutionCycleStatus {
+  ACTIVE
+  COMPLETED
+  RESET
+}
+
+enum DeliveryEscalationStatus {
+  OPEN
+  AWAITING_LEAD_RESPONSE
+  AWAITING_DEVELOPER_VERIFICATION
+  AWAITING_OPS_VERIFICATION
+  RESOLVED
+}
+
+enum DeliveryEscalationOrigin {
+  DEVELOPER_BLOCKER
+  OPERATIONS_ASSISTANCE
+}
+
+enum EscalationEventKind {
+  BLOCKER_REPORTED
+  AI_BLOCKER_ANALYSIS
+  LEAD_GUIDANCE
+  DEVELOPER_STILL_BLOCKED
+  DEVELOPER_CONFIRMED_RESOLUTION
+  AI_RESOLUTION_UPDATE
+  OPS_ASSISTANCE_REQUESTED
+  OPS_VERIFIED_RESOLUTION
+  OPS_STILL_BLOCKED
+}
+
+enum EscalationAiCommunicationKind {
+  BLOCKER_ANALYSIS
+  RESOLUTION_UPDATE
+}
+
+enum EscalationAiGenerationStatus {
+  PENDING
+  GENERATING
+  GENERATED
+  FAILED
+  STALE
 }
 
 model User {
@@ -135,6 +241,13 @@ model User {
   aiFeedbackBusiness     AiFeedbackItem[]       @relation("FeedbackBusinessUser")
   adminAuditEvents       AdminAuditEvent[]
   systemSettingsUpdated  AiSystemSetting[]      @relation("SettingUpdatedBy")
+  deliveryResource       DeliveryResource?
+  deliveryPlansAssigned  DeliveryPlan[]         @relation("DeliveryPlanAssignedBy")
+  resourceAllocationsCreated ResourceAllocation[] @relation("AllocationCreatedBy")
+  executionCyclesOwned   DeliveryExecutionCycle[] @relation("ExecutionCycleOpsOwner")
+  escalationsReported    DeliveryEscalation[]     @relation("EscalationReporter")
+  escalationsAsDeveloper DeliveryEscalation[]     @relation("EscalationDeveloper")
+  escalationEvents       DeliveryEscalationEvent[] @relation("EscalationEventActor")
 }
 
 model Session {
@@ -228,6 +341,11 @@ model IntakeRequest {
   estimationDecisions   EstimationDecision[]
   historyEvents         RequestHistoryEvent[]
   stagingComments       StagingComment[]
+  deliveryPlans         DeliveryPlan[]
+  planningRecommendations DeliveryPlanningRecommendation[]
+  resourceAllocations   ResourceAllocation[]
+  executionCycles       DeliveryExecutionCycle[]
+  escalations           DeliveryEscalation[]
 
   @@index([requesterId, status])
   @@index([status, updatedAt])
@@ -254,6 +372,11 @@ model IntakeFlow {
   request                      IntakeRequest        @relation(fields: [requestId], references: [id], onDelete: Cascade)
   jiraRecord                   JiraStg?
   assessment                   FlowAssessment?
+  deliveryPlan                 DeliveryPlan?
+  planningRecommendation       DeliveryPlanningRecommendation?
+  resourceAllocations          ResourceAllocation[]
+  executionCycles              DeliveryExecutionCycle[]
+  escalations                  DeliveryEscalation[]
 
   @@unique([requestId, flowKey])
   @@index([requestId, sortOrder])
@@ -912,4 +1035,279 @@ model AdminAuditEvent {
   @@index([actorId, createdAt])
   @@index([action, createdAt])
   @@index([targetType, targetId])
+}
+
+/// Delivery resource profile linked to an application user (skills ≠ auth role).
+model DeliveryResource {
+  id                 String                    @id @default(cuid())
+  userId             String                    @unique
+  displayName        String
+  isActive           Boolean                   @default(true)
+  dailyCapacityHours Float                     @default(6)
+  /// Stable demo seed key for idempotent baseline upserts.
+  demoKey            String?                   @unique
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+  user               User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  skills             DeliveryResourceSkill[]
+  unavailability     ResourceUnavailability[]
+  allocations        ResourceAllocation[]
+  deliveryPlans      DeliveryPlan[]
+  recommendations    DeliveryPlanningRecommendation[]
+  executionCycles    DeliveryExecutionCycle[]
+
+  @@index([isActive, displayName])
+}
+
+model DeliveryResourceSkill {
+  id          String              @id @default(cuid())
+  resourceId  String
+  technology  IntegrationPlatform
+  proficiency SkillProficiency
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  resource    DeliveryResource    @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@unique([resourceId, technology])
+  @@index([technology, proficiency])
+}
+
+model ResourceUnavailability {
+  id             String          @id @default(cuid())
+  resourceId     String
+  startDate      DateTime        @db.Date
+  endDate        DateTime        @db.Date
+  reason         String
+  /// Fictional demo baseline leave — preserved across demo resource reset.
+  isDemoBaseline Boolean         @default(false)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  resource       DeliveryResource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@index([resourceId, startDate, endDate])
+  @@index([isDemoBaseline])
+}
+
+model ResourceAllocation {
+  id                  String                 @id @default(cuid())
+  resourceId          String
+  kind                ResourceAllocationKind
+  title               String
+  startDate           DateTime               @db.Date
+  endDate             DateTime               @db.Date
+  allocatedHours      Float
+  technology          IntegrationPlatform?
+  requestId           String?
+  flowId              String?
+  deliveryPlanId      String?                @unique
+  /// Fictional baseline workload — preserved across demo resource reset.
+  isDemoBaseline      Boolean                @default(false)
+  /// Demo-generated OperateFlow assignments eligible for resource-allocation reset.
+  isDemoResetEligible Boolean                @default(false)
+  notes               String?                @db.Text
+  createdById         String?
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+  resource            DeliveryResource       @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  request             IntakeRequest?         @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  flow                IntakeFlow?            @relation(fields: [flowId], references: [id], onDelete: SetNull)
+  deliveryPlan        DeliveryPlan?          @relation(fields: [deliveryPlanId], references: [id], onDelete: SetNull)
+  createdBy           User?                  @relation("AllocationCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([resourceId, startDate, endDate])
+  @@index([kind, startDate])
+  @@index([requestId])
+  @@index([flowId])
+  @@index([isDemoBaseline])
+  @@index([isDemoResetEligible])
+}
+
+model DeliveryPlan {
+  id                      String             @id @default(cuid())
+  requestId               String
+  flowId                  String             @unique
+  status                  DeliveryPlanStatus @default(UNPLANNED)
+  approvedEstimationVersion Int
+  approvedEffortHours     Float
+  resourceId              String?
+  plannedStartDate        DateTime?          @db.Date
+  plannedCompletionDate   DateTime?          @db.Date
+  targetGoLiveDate        DateTime?          @db.Date
+  goLiveFeasible          Boolean?
+  planningJustification   String?            @db.Text
+  recommendationId        String?
+  assignedById            String?
+  assignedAt              DateTime?
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
+  request                 IntakeRequest      @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  flow                    IntakeFlow         @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  resource                DeliveryResource?  @relation(fields: [resourceId], references: [id], onDelete: SetNull)
+  assignedBy              User?              @relation("DeliveryPlanAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
+  allocation              ResourceAllocation?
+  recommendation          DeliveryPlanningRecommendation? @relation(fields: [recommendationId], references: [id], onDelete: SetNull)
+  executionCycles         DeliveryExecutionCycle[]
+
+  @@index([requestId, status])
+  @@index([resourceId, status])
+  @@index([status, plannedStartDate])
+  @@index([assignedAt])
+}
+
+/// One active execution cycle per assigned flow; prior cycles archived on reset/completion.
+model DeliveryExecutionCycle {
+  id                    String                       @id @default(cuid())
+  requestId             String
+  flowId                String
+  deliveryPlanId        String
+  cycleNumber           Int
+  status                DeliveryExecutionCycleStatus @default(ACTIVE)
+  stage                 FlowExecutionStage           @default(ASSIGNED_FOR_DELIVERY)
+  /// Optimistic concurrency token for stage transitions.
+  version               Int                          @default(1)
+  developerResourceId   String?
+  operationsOwnerId     String?
+  interruptedStage      FlowExecutionStage?
+  isBlocked             Boolean                      @default(false)
+  developmentCompletedAt DateTime?
+  handedOverAt          DateTime?
+  productionDeployedAt  DateTime?
+  deliveryCompletedAt   DateTime?
+  completionNotes       String?                      @db.Text
+  isDemoResetEligible   Boolean                      @default(false)
+  startedAt             DateTime                     @default(now())
+  completedAt           DateTime?
+  resetAt               DateTime?
+  createdAt             DateTime                     @default(now())
+  updatedAt             DateTime                     @updatedAt
+  request               IntakeRequest                @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  flow                  IntakeFlow                   @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  deliveryPlan          DeliveryPlan                 @relation(fields: [deliveryPlanId], references: [id], onDelete: Cascade)
+  developerResource     DeliveryResource?            @relation(fields: [developerResourceId], references: [id], onDelete: SetNull)
+  operationsOwner       User?                        @relation("ExecutionCycleOpsOwner", fields: [operationsOwnerId], references: [id], onDelete: SetNull)
+  escalations           DeliveryEscalation[]
+  aiCommunications      DeliveryEscalationAiCommunication[]
+
+  @@unique([flowId, cycleNumber])
+  @@index([flowId, status])
+  @@index([requestId, status])
+  @@index([operationsOwnerId, stage])
+  @@index([developerResourceId, status])
+  @@index([stage, status])
+  @@index([isDemoResetEligible])
+  @@index([isBlocked])
+}
+
+model DeliveryEscalation {
+  id                      String                    @id @default(cuid())
+  executionCycleId        String
+  requestId               String
+  flowId                  String
+  status                  DeliveryEscalationStatus  @default(OPEN)
+  origin                  DeliveryEscalationOrigin
+  interruptedStage        FlowExecutionStage
+  reporterId              String
+  assignedDeveloperUserId String?
+  /// Only one active escalation per flow at a time (MVP1).
+  isActive                Boolean                   @default(true)
+  resolvedAt              DateTime?
+  resolvedById            String?
+  createdAt               DateTime                  @default(now())
+  updatedAt               DateTime                  @updatedAt
+  executionCycle          DeliveryExecutionCycle    @relation(fields: [executionCycleId], references: [id], onDelete: Cascade)
+  request                 IntakeRequest             @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  flow                    IntakeFlow                @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  reporter                User                      @relation("EscalationReporter", fields: [reporterId], references: [id])
+  assignedDeveloper       User?                     @relation("EscalationDeveloper", fields: [assignedDeveloperUserId], references: [id], onDelete: SetNull)
+  events                  DeliveryEscalationEvent[]
+  aiCommunications        DeliveryEscalationAiCommunication[]
+
+  @@index([executionCycleId, isActive])
+  @@index([flowId, isActive])
+  @@index([requestId, status])
+  @@index([status, updatedAt])
+  @@index([assignedDeveloperUserId, status])
+  @@index([origin, status])
+}
+
+/// Chronological escalation history. Technical bodies are authorization-gated.
+model DeliveryEscalationEvent {
+  id               String              @id @default(cuid())
+  escalationId     String
+  kind             EscalationEventKind
+  actorId          String?
+  /// Restricted technical content — never expose to business personas.
+  technicalBody    String?             @db.Text
+  /// Business-safe text (AI business update or generic fallback).
+  businessBody     String?             @db.Text
+  /// true = technicalBody may be returned only to authorized technical roles.
+  isTechnicalRestricted Boolean        @default(false)
+  payload          Json?
+  createdAt        DateTime            @default(now())
+  escalation       DeliveryEscalation  @relation(fields: [escalationId], references: [id], onDelete: Cascade)
+  actor            User?               @relation("EscalationEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+  aiCommunication  DeliveryEscalationAiCommunication?
+
+  @@index([escalationId, createdAt])
+  @@index([kind, createdAt])
+}
+
+model DeliveryEscalationAiCommunication {
+  id                 String                         @id @default(cuid())
+  escalationId       String
+  executionCycleId   String
+  eventId            String?                        @unique
+  kind               EscalationAiCommunicationKind
+  technicalSummary   String?                        @db.Text
+  businessUpdate     String?                        @db.Text
+  generationStatus   EscalationAiGenerationStatus   @default(PENDING)
+  generationError    String?
+  promptVersion      String?
+  modelConfigVersion String?
+  model              String?
+  idempotencyKey     String                         @unique
+  generatedAt        DateTime?
+  createdAt          DateTime                       @default(now())
+  updatedAt          DateTime                       @updatedAt
+  escalation         DeliveryEscalation             @relation(fields: [escalationId], references: [id], onDelete: Cascade)
+  executionCycle     DeliveryExecutionCycle         @relation(fields: [executionCycleId], references: [id], onDelete: Cascade)
+  event              DeliveryEscalationEvent?       @relation(fields: [eventId], references: [id], onDelete: SetNull)
+
+  @@index([escalationId, kind])
+  @@index([executionCycleId, generationStatus])
+  @@index([generationStatus, createdAt])
+}
+
+/// AI + deterministic planning recommendation provenance for a flow.
+model DeliveryPlanningRecommendation {
+  id                        String           @id @default(cuid())
+  requestId                 String
+  flowId                    String           @unique
+  resourceId                String?
+  /// NOT_GENERATED | GENERATING | GENERATED | FAILED | STALE
+  aiGenerationStatus        String           @default("NOT_GENERATED")
+  aiGenerationStartedAt     DateTime?
+  aiGenerationError         String?
+  approvedEstimationVersion Int
+  /// Hash of candidate set + approved effort + go-live for stale detection.
+  candidateContextHash      String           @default("")
+  candidateContext          Json?
+  recommendedResourceId     String?
+  recommendationExplanation String?          @db.Text
+  considerations            Json?
+  risksOrDependencies       Json?
+  promptVersion             String?
+  modelConfigVersion        String?
+  model                     String?
+  generatedAt               DateTime?
+  createdAt                 DateTime         @default(now())
+  updatedAt                 DateTime         @updatedAt
+  request                   IntakeRequest    @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  flow                      IntakeFlow       @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  resource                  DeliveryResource? @relation(fields: [resourceId], references: [id], onDelete: SetNull)
+  deliveryPlans             DeliveryPlan[]
+
+  @@index([requestId])
+  @@index([aiGenerationStatus])
+  @@index([recommendedResourceId])
 }

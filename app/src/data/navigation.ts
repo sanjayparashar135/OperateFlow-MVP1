@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react'
 import {
   Activity,
   Bug,
+  CalendarRange,
   ClipboardList,
   Database,
   FileStack,
@@ -14,14 +15,26 @@ import {
   Settings2,
   Shield,
   Users,
+  Briefcase,
+  ClipboardCheck,
+  CalendarDays,
+  AlertTriangle,
+  Wrench,
 } from 'lucide-react'
-import type { Permissions } from '../lib/api'
+import type { AuthUser, Permissions } from '../lib/api'
 
 export type NavModuleId =
   | 'dashboard'
   | 'intake'
   | 'requests'
   | 'architect'
+  | 'delivery-planning'
+  | 'resources'
+  | 'delivery-schedule'
+  | 'my-assignments'
+  | 'delivery-work'
+  | 'escalations'
+  | 'operations-work'
   | 'admin'
 
 export interface NavItem {
@@ -32,7 +45,10 @@ export interface NavItem {
   description: string
   icon: LucideIcon
   available: boolean
-  visible: (permissions: Permissions | null) => boolean
+  visible: (
+    permissions: Permissions | null,
+    user?: AuthUser | null,
+  ) => boolean
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -84,6 +100,86 @@ export const NAV_ITEMS: NavItem[] = [
     icon: Ruler,
     available: true,
     visible: (permissions) => Boolean(permissions?.canAssessRequests),
+  },
+  {
+    id: 'delivery-planning',
+    path: '/delivery-planning',
+    label: 'Delivery Planning',
+    title: 'Delivery Planning',
+    description:
+      'Assign approved integration flows to delivery resources.',
+    icon: ClipboardCheck,
+    available: true,
+    visible: (permissions) => Boolean(permissions?.canPlanDelivery),
+  },
+  {
+    id: 'resources',
+    path: '/resources',
+    label: 'Resource Management',
+    title: 'Resource Management',
+    description:
+      'Maintain delivery resource skills, capacity, and unavailability.',
+    icon: Users,
+    available: true,
+    visible: (permissions) => Boolean(permissions?.canPlanDelivery),
+  },
+  {
+    id: 'delivery-schedule',
+    path: '/delivery-schedule',
+    label: 'Delivery Schedule',
+    title: 'Delivery Schedule',
+    description:
+      'Timeline view of resource capacity, leave, and planned deliveries.',
+    icon: CalendarRange,
+    available: true,
+    visible: (permissions) => Boolean(permissions?.canPlanDelivery),
+  },
+  {
+    id: 'my-assignments',
+    path: '/my-assignments',
+    label: 'My Assignments',
+    title: 'My Assignments',
+    description: 'Delivery work assigned to you.',
+    icon: Briefcase,
+    available: true,
+    visible: (permissions, user) =>
+      Boolean(permissions?.canExecuteDelivery) && user?.role === 'DEVELOPER',
+  },
+  {
+    id: 'delivery-work',
+    path: '/delivery-work',
+    label: 'Delivery Work',
+    title: 'Delivery Work',
+    description: 'Assigned delivery work across the delivery team.',
+    icon: CalendarDays,
+    available: true,
+    visible: (permissions, user) =>
+      Boolean(permissions?.canHandleEscalations) &&
+      user?.role === 'DEVELOPMENT_LEAD',
+  },
+  {
+    id: 'escalations',
+    path: '/escalations',
+    label: 'Escalations',
+    title: 'Escalations',
+    description: 'Technical escalations requiring Development Lead guidance.',
+    icon: AlertTriangle,
+    available: true,
+    visible: (permissions, user) =>
+      Boolean(permissions?.canHandleEscalations) &&
+      user?.role === 'DEVELOPMENT_LEAD',
+  },
+  {
+    id: 'operations-work',
+    path: '/operations-work',
+    label: 'Operations Work',
+    title: 'Operations Work',
+    description: 'Testing, deployment confirmation, and delivery closure.',
+    icon: Wrench,
+    available: true,
+    visible: (permissions, user) =>
+      Boolean(permissions?.canExecuteOperations) &&
+      user?.role === 'OPERATIONS_LEAD',
   },
   {
     id: 'admin',
@@ -260,6 +356,27 @@ export function getNavItemByPath(pathname: string): NavItem {
   if (pathname.startsWith('/architect/')) {
     return NAV_ITEMS.find((item) => item.id === 'architect')!
   }
+  if (pathname.startsWith('/delivery-planning/')) {
+    return NAV_ITEMS.find((item) => item.id === 'delivery-planning')!
+  }
+  if (pathname.startsWith('/resources/')) {
+    return NAV_ITEMS.find((item) => item.id === 'resources')!
+  }
+  if (pathname.startsWith('/delivery-schedule')) {
+    return NAV_ITEMS.find((item) => item.id === 'delivery-schedule')!
+  }
+  if (pathname.startsWith('/my-assignments')) {
+    return NAV_ITEMS.find((item) => item.id === 'my-assignments')!
+  }
+  if (pathname.startsWith('/delivery-work')) {
+    return NAV_ITEMS.find((item) => item.id === 'delivery-work')!
+  }
+  if (pathname.startsWith('/escalations')) {
+    return NAV_ITEMS.find((item) => item.id === 'escalations')!
+  }
+  if (pathname.startsWith('/operations-work')) {
+    return NAV_ITEMS.find((item) => item.id === 'operations-work')!
+  }
   return {
     id: 'dashboard',
     path: pathname,
@@ -272,8 +389,11 @@ export function getNavItemByPath(pathname: string): NavItem {
   }
 }
 
-export function visibleNavItems(permissions: Permissions | null): NavItem[] {
-  return NAV_ITEMS.filter((item) => item.visible(permissions))
+export function visibleNavItems(
+  permissions: Permissions | null,
+  user?: AuthUser | null,
+): NavItem[] {
+  return NAV_ITEMS.filter((item) => item.visible(permissions, user))
 }
 
 export function isAdminWorkspaceUser(

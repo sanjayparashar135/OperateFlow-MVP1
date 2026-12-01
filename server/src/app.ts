@@ -7,6 +7,7 @@ import { createPrismaClient, type PrismaClient } from './db/prisma.js'
 import { adminRoutes } from './modules/admin/routes.js'
 import { aiAdminRoutes } from './modules/ai-admin/routes.js'
 import { demoDataRoutes } from './modules/demo-data/routes.js'
+import { deliveryRoutes } from './modules/delivery/routes.js'
 import { aiRoutes } from './modules/ai/routes.js'
 import { architectRoutes } from './modules/architect/routes.js'
 import { lifecycleRoutes } from './modules/lifecycle/routes.js'
@@ -85,6 +86,7 @@ export async function buildApp(options: BuildAppOptions) {
   await app.register(aiRoutes, { prisma, env: options.env })
   await app.register(architectRoutes, { prisma, env: options.env })
   await app.register(lifecycleRoutes, { prisma })
+  await app.register(deliveryRoutes, { prisma, env: options.env })
   await app.register(integrationRoutes, { prisma })
   await app.register(observabilityRoutes, { prisma, env: options.env })
   await app.register(adminRoutes, { prisma })
@@ -112,6 +114,17 @@ export async function buildApp(options: BuildAppOptions) {
       app.log.warn(
         { err: error },
         'Jira identifier prefix migration skipped',
+      )
+    }
+    try {
+      const { ensureDemoDeliveryResources } = await import(
+        './modules/delivery/demo-resources.js'
+      )
+      await ensureDemoDeliveryResources(prisma)
+    } catch (error) {
+      app.log.warn(
+        { err: error },
+        'Demo delivery resource seed skipped',
       )
     }
   }

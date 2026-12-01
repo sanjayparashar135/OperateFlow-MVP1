@@ -17,6 +17,7 @@
     "persistence:restart": "dotenv -e ../.env -- tsx scripts/persistence-restart-check.ts",
     "seed:dev-users": "dotenv -e ../.env -- tsx scripts/seed-dev-users.ts",
     "seed:demo-personas": "dotenv -e ../.env -- tsx scripts/seed-demo-personas.ts",
+    "seed:demo-resources": "dotenv -e ../.env -- tsx scripts/seed-demo-resources.ts",
     "ai:smoke": "dotenv -e ../.env -- tsx scripts/ai-smoke.ts",
     "ai:live-eval": "dotenv -e ../.env -- tsx scripts/ai-intake-live-eval.ts",
     "ai:admin-live-eval": "dotenv -e ../.env -- tsx scripts/ai-admin-live-eval.ts"

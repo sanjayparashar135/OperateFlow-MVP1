@@ -20,10 +20,10 @@ function isNavActive(pathname: string, itemPath: string): boolean {
 
 export function Sidebar({ open, onNavigate }: SidebarProps) {
   const { pathname } = useLocation()
-  const { permissions } = useAuth()
+  const { permissions, user } = useAuth()
   const adminMode = isAdminWorkspaceUser(permissions)
-  const businessItems = visibleNavItems(permissions)
-  const homePath = getHomePath(permissions)
+  const businessItems = visibleNavItems(permissions, user)
+  const homePath = getHomePath(permissions, user?.role)
 
   return (
     <aside

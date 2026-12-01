@@ -48,7 +48,7 @@ export function LoginPage() {
   }
 
   if (!loading && user) {
-    return <Navigate to={getHomePath(permissions)} replace />
+    return <Navigate to={getHomePath(permissions, user?.role)} replace />
   }
 
   async function onSubmit(event: FormEvent) {
@@ -56,8 +56,8 @@ export function LoginPage() {
     setSubmitting(true)
     setError(null)
     try {
-      const nextPermissions = await login(email.trim(), password)
-      navigate(getHomePath(nextPermissions), { replace: true })
+      const next = await login(email.trim(), password)
+      navigate(getHomePath(next.permissions, next.user.role), { replace: true })
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -73,8 +73,8 @@ export function LoginPage() {
     setSubmitting(true)
     setError(null)
     try {
-      const nextPermissions = await selectPersona(personaKey)
-      navigate(getHomePath(nextPermissions), { replace: true })
+      const next = await selectPersona(personaKey)
+      navigate(getHomePath(next.permissions, next.user.role), { replace: true })
     } catch (err) {
       setError(
         err instanceof ApiError

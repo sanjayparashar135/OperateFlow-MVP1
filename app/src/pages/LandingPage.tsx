@@ -56,8 +56,8 @@ export function LandingPage() {
     setSubmitting(true)
     setError(null)
     try {
-      const nextPermissions = await selectPersona(selectedKey)
-      navigate(getHomePath(nextPermissions), { replace: true })
+      const next = await selectPersona(selectedKey)
+      navigate(getHomePath(next.permissions, next.user.role), { replace: true })
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -72,7 +72,7 @@ export function LandingPage() {
   async function continueSignedIn() {
     setError(null)
     if (user) {
-      navigate(getHomePath(permissions), { replace: true })
+      navigate(getHomePath(permissions, user?.role), { replace: true })
       return
     }
     navigate('/login', { replace: true })

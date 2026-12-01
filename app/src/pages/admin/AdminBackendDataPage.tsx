@@ -16,7 +16,15 @@ import {
 } from '../../components/ui/Field'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { apiRequest, ApiError } from '../../lib/api'
-import { isEvaluationRequestArtifact } from '../../lib/test-artifacts'
+import {
+  executeDemoDeliveryReset,
+  fetchDemoDeliveryResetPreview,
+  type ResourceAllocationsResetPreview,
+} from '../../lib/delivery-api'
+import {
+  isDisposableTestRequestArtifact,
+  isEvaluationRequestArtifact,
+} from '../../lib/test-artifacts'
 
 interface DemoTable {
   key: string
@@ -85,6 +93,10 @@ export function AdminBackendDataPage() {
   const [resetOpen, setResetOpen] = useState(false)
   const [includeAiOps, setIncludeAiOps] = useState(false)
   const [resetPhrase, setResetPhrase] = useState('')
+  const [resourceResetPreview, setResourceResetPreview] =
+    useState<ResourceAllocationsResetPreview | null>(null)
+  const [resourceResetOpen, setResourceResetOpen] = useState(false)
+  const [resourceResetPhrase, setResourceResetPhrase] = useState('')
   const [deleteConfirm, setDeleteConfirm] = useState<{
     mode: 'rows' | 'request'
     ids: string[]
@@ -100,12 +112,12 @@ export function AdminBackendDataPage() {
 
   const visibleRows = useMemo(() => {
     if (!supportsEvaluationFilter || showEvaluationArtifacts) return rows
-    return rows.filter((row) => !isEvaluationRequestArtifact(row))
+    return rows.filter((row) => !isDisposableTestRequestArtifact(row))
   }, [rows, showEvaluationArtifacts, supportsEvaluationFilter])
 
   const hiddenEvaluationCount = useMemo(() => {
     if (!supportsEvaluationFilter || showEvaluationArtifacts) return 0
-    return rows.filter((row) => isEvaluationRequestArtifact(row)).length
+    return rows.filter((row) => isDisposableTestRequestArtifact(row)).length
   }, [rows, showEvaluationArtifacts, supportsEvaluationFilter])
 
   const grouped = useMemo(() => {
@@ -746,6 +758,48 @@ export function AdminBackendDataPage() {
         ) : null}
       </SideDrawer>
 
+      <Panel>
+        <PanelHeader title="Demo tools" />
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 space-y-1">
+            <p className="m-0 text-sm font-medium text-of-ink">
+              Reset Demo Delivery
+            </p>
+            <p className="m-0 text-sm text-of-ink-muted">
+              Releases demo-eligible delivery assignments and returns affected
+              requests to Ready for Delivery Planning. Preserves business
+              history, approvals, estimates, and baseline workload.
+            </p>
+          </div>
+          <SecondaryButton
+            type="button"
+            disabled={busy || !isDemoMode}
+            onClick={() => {
+              void (async () => {
+                setBusy(true)
+                setError(null)
+                try {
+                  const preview = await fetchDemoDeliveryResetPreview()
+                  setResourceResetPreview(preview)
+                  setResourceResetPhrase('')
+                  setResourceResetOpen(true)
+                } catch (err) {
+                  setError(
+                    err instanceof ApiError
+                      ? err.message
+                      : 'Unable to preview resource allocation reset',
+                  )
+                } finally {
+                  setBusy(false)
+                }
+              })()
+            }}
+          >
+            Reset Demo Delivery
+          </SecondaryButton>
+        </div>
+      </Panel>
+
       <Panel className="border-rose-200/80">
         <PanelHeader
           title="Danger zone"
@@ -881,6 +935,91 @@ export function AdminBackendDataPage() {
           if (!busy) setResetOpen(false)
         }}
         onConfirm={() => void executeReset()}
+      />
+
+      <ConfirmDialog
+        open={resourceResetOpen}
+        title="Reset Demo Delivery"
+        message={
+          <div className="space-y-3">
+            {resourceResetPreview ? (
+              <>
+                <p>
+                  Allocations affected:{' '}
+                  {resourceResetPreview.counts.allocationsAffected}. Requests
+                  affected: {resourceResetPreview.counts.requestsAffected}.
+                  Resources becoming available:{' '}
+                  {resourceResetPreview.counts.resourcesBecomingAvailable}.
+                </p>
+                {resourceResetPreview.resourcesBecomingAvailable.length > 0 ? (
+                  <p className="m-0 text-sm text-of-ink-secondary">
+                    {resourceResetPreview.resourcesBecomingAvailable.join(', ')}
+                  </p>
+                ) : null}
+                <div>
+                  <p className="font-medium text-of-ink">Will clear</p>
+                  <ul className="mt-1 list-disc pl-5">
+                    {resourceResetPreview.willClear.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <p className="font-medium text-of-ink">Will preserve</p>
+                  <ul className="mt-1 list-disc pl-5">
+                    {resourceResetPreview.willPreserve.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <FieldLabel htmlFor="resource-reset-phrase">
+                    Type RESET DEMO DELIVERY to confirm
+                  </FieldLabel>
+                  <TextInput
+                    id="resource-reset-phrase"
+                    value={resourceResetPhrase}
+                    onChange={(event) =>
+                      setResourceResetPhrase(event.target.value)
+                    }
+                    autoComplete="off"
+                  />
+                </div>
+              </>
+            ) : (
+              <p>Loading preview…</p>
+            )}
+          </div>
+        }
+        confirmLabel="Reset demo delivery"
+        destructive
+        busy={busy}
+        confirmDisabled={
+          resourceResetPhrase.trim() !== 'RESET DEMO DELIVERY'
+        }
+        onCancel={() => {
+          if (!busy) setResourceResetOpen(false)
+        }}
+        onConfirm={() => {
+          void (async () => {
+            setBusy(true)
+            setError(null)
+            try {
+              await executeDemoDeliveryReset(resourceResetPhrase.trim())
+              setStatus('Demo delivery reset completed.')
+              setResourceResetOpen(false)
+              await loadTables()
+            } catch (err) {
+              setError(
+                err instanceof ApiError
+                  ? err.message
+                  : 'Demo delivery reset failed',
+              )
+            } finally {
+              setBusy(false)
+            }
+          })()
+        }}
       />
     </div>
   )

@@ -17,6 +17,9 @@ const emptyPerms = {
   canAssessRequests: false,
   canDecideOwnEstimate: false,
   canPlanDelivery: false,
+  canExecuteDelivery: false,
+  canHandleEscalations: false,
+  canExecuteOperations: false,
   canManageUsers: false,
   canConfigureTemplates: false,
   canAccessObservability: false,
@@ -31,6 +34,13 @@ describe('application shell navigation', () => {
       'intake',
       'requests',
       'architect',
+      'delivery-planning',
+      'resources',
+      'delivery-schedule',
+      'my-assignments',
+      'delivery-work',
+      'escalations',
+      'operations-work',
       'admin',
     ])
   })
@@ -114,5 +124,83 @@ describe('application shell navigation', () => {
       'intake',
       'requests',
     ])
+  })
+
+  it('exposes Project Manager delivery planning surfaces', () => {
+    const pm = {
+      ...emptyPerms,
+      canReadSubmitted: true,
+      canPlanDelivery: true,
+    }
+    expect(
+      visibleNavItems(pm, {
+        id: 'pm',
+        email: 'pm@demo',
+        name: 'Jordan',
+        role: 'PROJECT_MANAGER',
+        isActive: true,
+        canAccessObservability: false,
+      }).map((item) => item.id),
+    ).toEqual([
+      'dashboard',
+      'requests',
+      'delivery-planning',
+      'resources',
+      'delivery-schedule',
+    ])
+  })
+
+  it('exposes Developer and Development Lead assignment surfaces', () => {
+    expect(
+      visibleNavItems(
+        {
+          ...emptyPerms,
+          canReadSubmitted: true,
+          canExecuteDelivery: true,
+        },
+        {
+          id: 'dev',
+          email: 'dev@demo',
+          name: 'Riley',
+          role: 'DEVELOPER',
+          isActive: true,
+          canAccessObservability: false,
+        },
+      ).map((item) => item.id),
+    ).toEqual(['dashboard', 'requests', 'my-assignments'])
+    expect(
+      visibleNavItems(
+        {
+          ...emptyPerms,
+          canReadSubmitted: true,
+          canHandleEscalations: true,
+        },
+        {
+          id: 'lead',
+          email: 'lead@demo',
+          name: 'Casey',
+          role: 'DEVELOPMENT_LEAD',
+          isActive: true,
+          canAccessObservability: false,
+        },
+      ).map((item) => item.id),
+    ).toEqual(['dashboard', 'requests', 'delivery-work', 'escalations'])
+    expect(
+      visibleNavItems(
+        {
+          ...emptyPerms,
+          canReadSubmitted: true,
+          canExecuteOperations: true,
+        },
+        {
+          id: 'ops',
+          email: 'ops@demo',
+          name: 'Taylor',
+          role: 'OPERATIONS_LEAD',
+          isActive: true,
+          canAccessObservability: false,
+        },
+      ).map((item) => item.id),
+    ).toEqual(['dashboard', 'requests', 'operations-work'])
   })
 })

@@ -251,10 +251,13 @@ function WorkspaceSection({
 }
 
 export function DashboardPage() {
-  const { permissions } = useAuth()
+  const { permissions, user } = useAuth()
   const navigate = useNavigate()
   const [summary, setSummary] = useState<Summary | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [myAssignmentCount, setMyAssignmentCount] = useState<number | null>(null)
+  const [escalationCount, setEscalationCount] = useState<number | null>(null)
+  const [opsWorkCount, setOpsWorkCount] = useState<number | null>(null)
 
   useEffect(() => {
     if (permissions?.canAccessAdminWorkspace) return
@@ -279,15 +282,68 @@ export function DashboardPage() {
     }
   }, [permissions?.canAccessAdminWorkspace])
 
+  useEffect(() => {
+    let cancelled = false
+    async function loadRoleQueues() {
+      try {
+        if (user?.role === 'DEVELOPER' && permissions?.canExecuteDelivery) {
+          const data = await apiRequest<{ items: unknown[] }>(
+            '/api/v1/delivery/my-assignments',
+          )
+          if (!cancelled) setMyAssignmentCount(data.items.length)
+        }
+        if (
+          user?.role === 'DEVELOPMENT_LEAD' &&
+          permissions?.canHandleEscalations
+        ) {
+          const data = await apiRequest<{ items: unknown[] }>(
+            '/api/v1/delivery/lead-escalations',
+          )
+          if (!cancelled) {
+            setEscalationCount(
+              data.items.filter(
+                (item) =>
+                  item &&
+                  typeof item === 'object' &&
+                  'status' in item &&
+                  (item as { status: string }).status !== 'RESOLVED',
+              ).length,
+            )
+          }
+        }
+        if (
+          user?.role === 'OPERATIONS_LEAD' &&
+          permissions?.canExecuteOperations
+        ) {
+          const data = await apiRequest<{ items: unknown[] }>(
+            '/api/v1/delivery/ops-work',
+          )
+          if (!cancelled) setOpsWorkCount(data.items.length)
+        }
+      } catch {
+        // Role queues are supplemental; dashboard summary remains primary.
+      }
+    }
+    void loadRoleQueues()
+    return () => {
+      cancelled = true
+    }
+  }, [permissions, user?.role])
+
   if (permissions?.canAccessAdminWorkspace) {
-    return <Navigate to={getHomePath(permissions)} replace />
+    return <Navigate to={getHomePath(permissions, user?.role)} replace />
   }
 
   const isRequester = Boolean(permissions?.canCreateDraft)
   const isArchitect = Boolean(permissions?.canAssessRequests)
+  const isDeveloper = user?.role === 'DEVELOPER'
+  const isOpsLead = user?.role === 'OPERATIONS_LEAD'
+  const isDevLead = user?.role === 'DEVELOPMENT_LEAD'
   const isDelivery =
     !isRequester &&
     !isArchitect &&
+    !isDeveloper &&
+    !isOpsLead &&
     Boolean(permissions?.canPlanDelivery || permissions?.canReadSubmitted)
   const role = isArchitect
     ? 'architect'
@@ -467,6 +523,81 @@ export function DashboardPage() {
             labelFor={() => 'Open'}
           />
         </div>
+      ) : null}
+
+      {isDeveloper ? (
+        <Panel>
+          <PanelHeader
+            title="My assignments"
+            description="Open your assigned delivery work to update progress."
+            action={
+              <SecondaryButton type="button" onClick={() => navigate('/my-assignments')}>
+                Open My Assignments
+              </SecondaryButton>
+            }
+          />
+          <p className="m-0 text-sm text-of-ink-secondary">
+            {myAssignmentCount == null
+              ? 'Loading assignments…'
+              : myAssignmentCount === 0
+                ? 'No active assignments.'
+                : `${myAssignmentCount} active assignment${myAssignmentCount === 1 ? '' : 's'}.`}
+          </p>
+        </Panel>
+      ) : null}
+
+      {isDevLead ? (
+        <div className="grid items-start gap-5 xl:grid-cols-2">
+          <Panel>
+            <PanelHeader
+              title="Escalations"
+              action={
+                <SecondaryButton type="button" onClick={() => navigate('/escalations')}>
+                  Open Escalations
+                </SecondaryButton>
+              }
+            />
+            <p className="m-0 text-sm text-of-ink-secondary">
+              {escalationCount == null
+                ? 'Loading…'
+                : `${escalationCount} open escalation${escalationCount === 1 ? '' : 's'}.`}
+            </p>
+          </Panel>
+          <Panel>
+            <PanelHeader
+              title="Delivery work"
+              action={
+                <SecondaryButton type="button" onClick={() => navigate('/delivery-work')}>
+                  Open Delivery Work
+                </SecondaryButton>
+              }
+            />
+            <p className="m-0 text-sm text-of-ink-secondary">
+              Review assigned delivery work across the team.
+            </p>
+          </Panel>
+        </div>
+      ) : null}
+
+      {isOpsLead ? (
+        <Panel>
+          <PanelHeader
+            title="Operations work"
+            description="Flows ready for SIT, UAT, production confirmation, or closure."
+            action={
+              <SecondaryButton type="button" onClick={() => navigate('/operations-work')}>
+                Open Operations Work
+              </SecondaryButton>
+            }
+          />
+          <p className="m-0 text-sm text-of-ink-secondary">
+            {opsWorkCount == null
+              ? 'Loading…'
+              : opsWorkCount === 0
+                ? 'No operations work queued.'
+                : `${opsWorkCount} flow${opsWorkCount === 1 ? '' : 's'} in operations.`}
+          </p>
+        </Panel>
       ) : null}
 
       {isDelivery ? (

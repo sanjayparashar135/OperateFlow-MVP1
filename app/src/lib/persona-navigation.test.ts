@@ -12,6 +12,9 @@ const empty: Permissions = {
   canAssessRequests: false,
   canDecideOwnEstimate: false,
   canPlanDelivery: false,
+  canExecuteDelivery: false,
+  canHandleEscalations: false,
+  canExecuteOperations: false,
   canManageUsers: false,
   canConfigureTemplates: false,
   canAccessObservability: false,
@@ -40,6 +43,34 @@ describe('resolvePostPersonaPath', () => {
     ).toBe('/architect/req_123')
   })
 
+  it('sends developers to My Assignments instead of arbitrary request detail', () => {
+    expect(
+      resolvePostPersonaPath(
+        '/architect/req_123',
+        {
+          ...empty,
+          canReadSubmitted: true,
+          canExecuteDelivery: true,
+        },
+        'DEVELOPER',
+      ),
+    ).toBe('/my-assignments')
+  })
+
+  it('sends operations lead to Operations Work', () => {
+    expect(
+      resolvePostPersonaPath(
+        '/requests/req_123',
+        {
+          ...empty,
+          canReadSubmitted: true,
+          canExecuteOperations: true,
+        },
+        'OPERATIONS_LEAD',
+      ),
+    ).toBe('/operations-work')
+  })
+
   it('falls back to request detail for delivery readers', () => {
     expect(
       resolvePostPersonaPath('/architect/req_123', {
@@ -49,32 +80,21 @@ describe('resolvePostPersonaPath', () => {
     ).toBe('/requests/req_123')
   })
 
-  it('keeps intake drafts for requesters', () => {
-    expect(
-      resolvePostPersonaPath('/intake/req_123', {
-        ...empty,
-        canCreateDraft: true,
-        canEditOwnDraft: true,
-        canReadOwnDraft: true,
-      }),
-    ).toBe('/intake/req_123')
-  })
-
   it('sends unauthorized destinations to the persona home', () => {
     expect(
-      resolvePostPersonaPath('/architect/req_123', {
+      resolvePostPersonaPath('/admin/observability', {
         ...empty,
-        canAccessAdminWorkspace: true,
+        canReadSubmitted: true,
       }),
-    ).toBe('/admin')
+    ).toBe('/dashboard')
   })
 
-  it('preserves admin surfaces for administrators', () => {
+  it('keeps planning context for planners', () => {
     expect(
-      resolvePostPersonaPath('/admin/prompts', {
-        ...empty,
-        canAccessAdminWorkspace: true,
-      }),
-    ).toBe('/admin/prompts')
+      resolvePostPersonaPath(
+        '/delivery-planning/flow_1',
+        { ...empty, canPlanDelivery: true, canReadSubmitted: true },
+      ),
+    ).toBe('/delivery-planning/flow_1')
   })
 })

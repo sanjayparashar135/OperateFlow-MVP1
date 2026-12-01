@@ -28,6 +28,7 @@ import {
   serializeSubmissionError,
   submitRequest,
 } from '../submission/submission-service.js'
+import { isBrowserValidationFixture } from '../demo-data/test-artifacts.js'
 import { ESTIMATION_CATEGORIES } from '../estimation/categories.js'
 import { parseHistoricalSnapshot } from '../estimation/historical.js'
 
@@ -71,6 +72,35 @@ async function loadRequestDetail(prisma: PrismaClient, id: string) {
         include: {
           jiraRecord: true,
           assessment: true,
+          deliveryPlan: {
+            include: {
+              resource: { select: { id: true, displayName: true } },
+            },
+          },
+          executionCycles: {
+            where: { status: 'ACTIVE' },
+            orderBy: { cycleNumber: 'desc' },
+            take: 1,
+            include: {
+              operationsOwner: {
+                select: { id: true, name: true },
+              },
+              escalations: {
+                where: { isActive: true, status: { not: 'RESOLVED' } },
+                take: 1,
+                include: {
+                  aiCommunications: {
+                    orderBy: { createdAt: 'desc' },
+                    take: 1,
+                    select: {
+                      businessUpdate: true,
+                      generationStatus: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
         },
       },
       template: {
@@ -259,6 +289,41 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
       const { conversations: _conversations, ...requestWithoutConversation } =
         item
 
+      const requestWithDelivery = {
+        ...requestWithoutConversation,
+        flows: requestWithoutConversation.flows.map((flow) => {
+          const plan = flow.deliveryPlan
+          const cycle = flow.executionCycles?.[0] ?? null
+          const activeEscalation = cycle?.escalations?.[0] ?? null
+          const { deliveryPlan, executionCycles, ...rest } = flow
+          return {
+            ...rest,
+            deliveryPlanStatus: plan?.status ?? 'UNPLANNED',
+            delivery: {
+              assigned:
+                plan?.status === 'ASSIGNED' || plan?.status === 'COMPLETED',
+              resourceName: plan?.resource?.displayName ?? null,
+              approvedEffortHours: plan?.approvedEffortHours ?? null,
+              plannedStartDate: plan?.plannedStartDate
+                ? plan.plannedStartDate.toISOString().slice(0, 10)
+                : null,
+              plannedCompletionDate: plan?.plannedCompletionDate
+                ? plan.plannedCompletionDate.toISOString().slice(0, 10)
+                : null,
+              targetGoLiveDate: plan?.targetGoLiveDate
+                ? plan.targetGoLiveDate.toISOString().slice(0, 10)
+                : null,
+              executionStage: cycle?.stage ?? null,
+              isBlocked: cycle?.isBlocked ?? false,
+              cycleId: cycle?.id ?? null,
+              operationsOwnerName: cycle?.operationsOwner?.name ?? null,
+              businessUpdate:
+                activeEscalation?.aiCommunications?.[0]?.businessUpdate ?? null,
+            },
+          }
+        }),
+      }
+
       const {
         requesterVisibleIndicative,
         resolveReferenceTitles,
@@ -366,7 +431,7 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
         item.status === 'AWAITING_REQUESTER_APPROVAL'
 
       return {
-        request: requestWithoutConversation,
+        request: requestWithDelivery,
         completeness,
         intakeReadiness,
         estimationCategories: ESTIMATION_CATEGORIES,
@@ -782,6 +847,10 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
             typeof projectValues.projectName === 'string'
               ? projectValues.projectName
               : null,
+          projectCode:
+            typeof projectValues.projectCode === 'string'
+              ? projectValues.projectCode
+              : null,
           expectedGoLiveDate:
             typeof projectValues.expectedGoLiveDate === 'string'
               ? projectValues.expectedGoLiveDate
@@ -824,7 +893,9 @@ export const intakeRoutes: FastifyPluginAsync<IntakeRoutesOptions> = async (
           r.status === 'REASSESSMENT_IN_PROGRESS',
       )
       const readyForDeliveryPlanning = submitted.filter(
-        (r) => r.status === 'READY_FOR_DELIVERY_PLANNING',
+        (r) =>
+          r.status === 'READY_FOR_DELIVERY_PLANNING' &&
+          !isBrowserValidationFixture({ projectCode: r.projectCode }),
       )
       const withdrawn = submitted.filter((r) => r.status === 'WITHDRAWN')
 

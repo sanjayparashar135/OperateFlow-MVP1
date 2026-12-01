@@ -4,6 +4,12 @@ import type { Env } from '../../config/env.js'
 import type { PrismaClient } from '../../db/prisma.js'
 import { assertDemoDataManagementAllowed } from './safety.js'
 import {
+  executeDemoDeliveryReset,
+  executeDemoResourceAllocationReset,
+  previewDemoDeliveryReset,
+  previewDemoResourceAllocationReset,
+} from '../delivery/demo-resource-reset.js'
+import {
   deleteBusinessRequestAction,
   deleteDemoTableRows,
   executeDemoReset,
@@ -170,6 +176,68 @@ export const demoDataRoutes: FastifyPluginAsync<DemoDataRoutesOptions> = async (
     async (request) => {
       assertDemoDataManagementAllowed(options.env)
       const payload = await migrateJiraIssueKeyPrefix(options.prisma)
+      return { ...payload, requestId: request.requestId }
+    },
+  )
+
+  app.get(
+    '/api/v1/admin/demo-data/resource-allocations/reset/preview',
+    { preHandler: [requireAdmin] },
+    async (request) => {
+      const payload = await previewDemoResourceAllocationReset(
+        options.prisma,
+        options.env,
+      )
+      return { ...payload, requestId: request.requestId }
+    },
+  )
+
+  app.post(
+    '/api/v1/admin/demo-data/resource-allocations/reset',
+    { preHandler: [requireAdmin] },
+    async (request) => {
+      const body = z
+        .object({
+          confirmation: z.string().min(1),
+        })
+        .parse(request.body)
+      const payload = await executeDemoResourceAllocationReset(
+        options.prisma,
+        options.env,
+        request.user!.id,
+        body,
+      )
+      return { ...payload, requestId: request.requestId }
+    },
+  )
+
+  app.get(
+    '/api/v1/admin/demo-data/delivery/reset/preview',
+    { preHandler: [requireAdmin] },
+    async (request) => {
+      const payload = await previewDemoDeliveryReset(
+        options.prisma,
+        options.env,
+      )
+      return { ...payload, requestId: request.requestId }
+    },
+  )
+
+  app.post(
+    '/api/v1/admin/demo-data/delivery/reset',
+    { preHandler: [requireAdmin] },
+    async (request) => {
+      const body = z
+        .object({
+          confirmation: z.string().min(1),
+        })
+        .parse(request.body)
+      const payload = await executeDemoDeliveryReset(
+        options.prisma,
+        options.env,
+        request.user!.id,
+        body,
+      )
       return { ...payload, requestId: request.requestId }
     },
   )

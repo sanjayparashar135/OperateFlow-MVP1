@@ -69,6 +69,18 @@ async function getSessionCookie(page) {
   return cookies.map((c) => `${c.name}=${c.value}`).join('; ')
 }
 
+async function cleanupFixture(requestId, cookie) {
+  if (!requestId) return
+  try {
+    await api(`/api/v1/admin/demo-data/business-requests/${requestId}/delete`, {
+      method: 'POST',
+      cookie,
+    })
+  } catch (error) {
+    console.warn(`Fixture cleanup failed for ${requestId}: ${error.message}`)
+  }
+}
+
 async function prepareAwaitingApproval(cookie, label) {
   const created = await api('/api/v1/requests', { method: 'POST', cookie })
   const requestId = created.json.request.id
@@ -275,6 +287,10 @@ async function main() {
     statusPreserved: detail.json.request.status,
   })
 
+  // Cleanup isolated fixture via Administrator demo-data deletion.
+  await enterAsPersona(page, 'OperateFlow Administrator')
+  await cleanupFixture(prepared.requestId, await getSessionCookie(page))
+
   await browser.close()
   const reportPath = path.join(OUT_DIR, 'report.json')
   fs.writeFileSync(
@@ -284,6 +300,7 @@ async function main() {
         at: new Date().toISOString(),
         requestId: prepared.requestId,
         publicId: prepared.publicId,
+        cleaned: true,
         results,
       },
       null,

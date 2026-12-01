@@ -20,11 +20,13 @@ import { describeSuggestedEffort } from '../lib/estimation-copy'
 import { ReferenceRequestsTable } from '../components/estimation/ReferenceRequestsTable'
 import {
   formatDateTime,
+  formatDisplayDate,
   formatGoLiveDisplay,
   formatHours,
   formatHoursLabel,
 } from '../lib/format'
 import {
+  isRequesterApprovedStatus,
   projectStatusLabel,
   projectStatusTone,
 } from '../lib/status'
@@ -209,14 +211,18 @@ interface RequestDetail {
   approval?: RequestApproval
 }
 
-type DetailTab = 'overview' | 'estimation' | 'activity'
+type DetailTab = 'overview' | 'estimation' | 'delivery' | 'activity'
 type DecisionDialog = 'approve' | 'revision' | 'withdraw' | null
 
 const LIFECYCLE_STEPS = [
-  { id: 'submitted', label: 'Submitted' },
+  { id: 'submitted', label: 'Submission' },
   { id: 'assessment', label: 'Assessment' },
   { id: 'approval', label: 'Requester approval' },
-  { id: 'delivery', label: 'Delivery planning' },
+  { id: 'planning', label: 'Delivery planning' },
+  { id: 'development', label: 'Development' },
+  { id: 'testing', label: 'Testing' },
+  { id: 'deployment', label: 'Deployment' },
+  { id: 'complete', label: 'Complete' },
 ] as const
 
 function lifecycleActiveIndex(status: string): number {
@@ -232,7 +238,19 @@ function lifecycleActiveIndex(status: string): number {
     case 'ESTIMATION_COMPLETE':
       return 2
     case 'READY_FOR_DELIVERY_PLANNING':
+    case 'ASSIGNED_FOR_DELIVERY':
       return 3
+    case 'DEVELOPMENT_IN_PROGRESS':
+    case 'UNIT_TESTING_IN_PROGRESS':
+      return 4
+    case 'READY_FOR_SIT':
+    case 'SIT_IN_PROGRESS':
+    case 'UAT_IN_PROGRESS':
+      return 5
+    case 'PRODUCTION_DEPLOYED':
+      return 6
+    case 'DELIVERY_COMPLETE':
+      return 7
     default:
       return -1
   }
@@ -586,6 +604,8 @@ export function RequestDetailPage() {
   }, [requestId])
 
   useEffect(() => {
+    setData(null)
+    setError(null)
     void load().catch((err) =>
       setError(err instanceof ApiError ? err.message : 'Failed to load'),
     )
@@ -763,7 +783,7 @@ export function RequestDetailPage() {
   const isAwaitingRequesterApproval =
     request.status === 'AWAITING_REQUESTER_APPROVAL' ||
     request.status === 'ESTIMATION_COMPLETE'
-  const isRequesterApproved = request.status === 'READY_FOR_DELIVERY_PLANNING'
+  const isRequesterApproved = isRequesterApprovedStatus(request.status)
   const isWithdrawn = request.status === 'WITHDRAWN'
   const isRevisionCycle =
     request.status === 'REVISION_REQUESTED' ||
@@ -825,9 +845,15 @@ export function RequestDetailPage() {
   const goLive = formatGoLiveDisplay(request.projectValues.expectedGoLiveDate)
   const lifecycleIndex = lifecycleActiveIndex(request.status)
 
+  const showDeliveryTab =
+    request.status === 'READY_FOR_DELIVERY_PLANNING' ||
+    request.status === 'ASSIGNED_FOR_DELIVERY'
   const detailTabs = [
     { id: 'overview' as const, label: 'Overview' },
     { id: 'estimation' as const, label: 'Estimation' },
+    ...(showDeliveryTab
+      ? [{ id: 'delivery' as const, label: 'Delivery' }]
+      : []),
     { id: 'activity' as const, label: 'Activity' },
   ]
 
@@ -1623,6 +1649,128 @@ export function RequestDetailPage() {
           </Panel>
         ) : null}
       </TabPanel>
+
+      {showDeliveryTab ? (
+        <TabPanel id="delivery" active={activeTab === 'delivery'} className="pt-4">
+          <Panel>
+            <PanelHeader title="Delivery" />
+            {request.status === 'READY_FOR_DELIVERY_PLANNING' &&
+            !(request.flows ?? []).some(
+              (flow) =>
+                (flow as { deliveryPlanStatus?: string }).deliveryPlanStatus ===
+                'ASSIGNED',
+            ) ? (
+              <p className="m-0 text-sm text-of-ink-secondary">
+                Your request is awaiting delivery planning.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                <p className="m-0 text-sm text-of-ink-secondary">
+                  Planned dates are estimates for delivery coordination, not
+                  guaranteed go-live commitments.
+                </p>
+                <div className="overflow-x-auto">
+                  <table className="of-table">
+                    <thead>
+                      <tr>
+                        <th>Flow</th>
+                        <th>Status</th>
+                        <th>Developer</th>
+                        <th>Effort</th>
+                        <th>Planned start</th>
+                        <th>Planned completion</th>
+                        <th>Target go-live</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(request.flows ?? []).map((flow) => {
+                        const delivery = (
+                          flow as {
+                            delivery?: {
+                              assigned?: boolean
+                              resourceName?: string | null
+                              approvedEffortHours?: number | null
+                              plannedStartDate?: string | null
+                              plannedCompletionDate?: string | null
+                              targetGoLiveDate?: string | null
+                              executionStage?: string | null
+                              isBlocked?: boolean
+                              operationsOwnerName?: string | null
+                              businessUpdate?: string | null
+                            }
+                          }
+                        ).delivery
+                        const stageLabel = delivery?.executionStage
+                          ? delivery.isBlocked
+                            ? `${delivery.executionStage.replaceAll('_', ' ')} (Blocked)`
+                            : delivery.executionStage.replaceAll('_', ' ')
+                          : delivery?.assigned
+                            ? 'Assigned for Delivery'
+                            : 'Awaiting planning'
+                        return (
+                          <tr key={flow.id}>
+                            <td>
+                              <div className="font-medium text-of-ink">
+                                {flow.name}
+                              </div>
+                              <div className="of-meta">
+                                {formatTechnology(flow.platform)}
+                              </div>
+                            </td>
+                            <td>
+                              <Badge
+                                tone={
+                                  delivery?.isBlocked
+                                    ? 'danger'
+                                    : delivery?.assigned
+                                      ? 'success'
+                                      : 'warning'
+                                }
+                              >
+                                {stageLabel}
+                              </Badge>
+                              {delivery?.operationsOwnerName ? (
+                                <div className="of-meta mt-1">
+                                  Ops: {delivery.operationsOwnerName}
+                                </div>
+                              ) : null}
+                              {delivery?.businessUpdate ? (
+                                <div className="mt-1 text-xs text-of-ink-secondary">
+                                  {delivery.businessUpdate}
+                                </div>
+                              ) : null}
+                            </td>
+                            <td>{delivery?.resourceName ?? '—'}</td>
+                            <td>
+                              {formatHoursLabel(
+                                delivery?.approvedEffortHours ?? null,
+                              )}
+                            </td>
+                            <td className="of-meta">
+                              {formatDisplayDate(delivery?.plannedStartDate)}
+                            </td>
+                            <td className="of-meta">
+                              {formatDisplayDate(
+                                delivery?.plannedCompletionDate,
+                              )}
+                            </td>
+                            <td className="of-meta">
+                              {formatGoLiveDisplay(
+                                delivery?.targetGoLiveDate ??
+                                  request.projectValues.expectedGoLiveDate,
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </Panel>
+        </TabPanel>
+      ) : null}
 
       <TabPanel id="activity" active={activeTab === 'activity'} className="pt-4">
         <Panel>

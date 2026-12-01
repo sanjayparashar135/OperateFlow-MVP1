@@ -352,6 +352,17 @@ export async function deleteBusinessRequest(
       ).count
     }
     affected += (
+      await tx.resourceAllocation.deleteMany({ where: { requestId } })
+    ).count
+    affected += (
+      await tx.deliveryPlan.deleteMany({ where: { requestId } })
+    ).count
+    affected += (
+      await tx.deliveryPlanningRecommendation.deleteMany({
+        where: { requestId },
+      })
+    ).count
+    affected += (
       await tx.estimationDecision.deleteMany({ where: { requestId } })
     ).count
     affected += (
@@ -624,6 +635,12 @@ export async function executeDemoReset(
       }
     }
 
+    // Build 11/12 delivery transactional rows (preserve resource directory + baseline).
+    const { deleteDeliveryTransactionalData } = await import(
+      '../delivery/demo-delivery-reset.js'
+    )
+    Object.assign(result, await deleteDeliveryTransactionalData(tx))
+
     result.estimationDecisions = (
       await tx.estimationDecision.deleteMany({})
     ).count
@@ -647,6 +664,12 @@ export async function executeDemoReset(
     return result
   })
 
+  // Re-seed relative baseline workload dates after full business reset.
+  const { ensureDemoDeliveryResources } = await import(
+    '../delivery/demo-resources.js'
+  )
+  const baselines = await ensureDemoDeliveryResources(prisma)
+
   const after = await countResetTargets(prisma)
   if (actorId) {
     await recordAdminAudit(prisma, {
@@ -659,6 +682,7 @@ export async function executeDemoReset(
         deleted,
         before,
         after,
+        baselinesRefreshed: baselines.baselinesRefreshed,
       } as Prisma.InputJsonValue,
     })
   }
@@ -669,6 +693,7 @@ export async function executeDemoReset(
     deleted,
     before,
     after,
+    baselinesRefreshed: baselines.baselinesRefreshed,
   }
 }
 

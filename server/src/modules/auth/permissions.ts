@@ -21,6 +21,12 @@ export interface Permissions {
   canDecideOwnEstimate: boolean
   /** View delivery-planning eligible requests */
   canPlanDelivery: boolean
+  /** Developer execution transitions on own assignments */
+  canExecuteDelivery: boolean
+  /** Development Lead escalation handling */
+  canHandleEscalations: boolean
+  /** Operations Lead SIT/UAT/production coordination */
+  canExecuteOperations: boolean
   canManageUsers: boolean
   canConfigureTemplates: boolean
   canAccessObservability: boolean
@@ -37,12 +43,14 @@ export function permissionsFor(user: AuthUser): Permissions {
   const isArchitect = user.role === 'SOLUTION_ARCHITECT'
   const isProjectManager = user.role === 'PROJECT_MANAGER'
   const isDeveloper = user.role === 'DEVELOPER'
+  const isOperationsLead = user.role === 'OPERATIONS_LEAD'
 
   const canReadSubmitted =
     isArchitect ||
     isProjectManager ||
     isDevelopmentLead ||
     isDeveloper ||
+    isOperationsLead ||
     isAdmin
 
   return {
@@ -56,6 +64,9 @@ export function permissionsFor(user: AuthUser): Permissions {
     canAssessRequests: isArchitect,
     canDecideOwnEstimate: isRequester,
     canPlanDelivery: isProjectManager || isAdmin,
+    canExecuteDelivery: isDeveloper || isAdmin,
+    canHandleEscalations: isDevelopmentLead || isAdmin,
+    canExecuteOperations: isOperationsLead || isAdmin,
     canManageUsers: isAdmin,
     canConfigureTemplates: isAdmin,
     // Observability and AI admin surfaces are administrator-only (Build 7).

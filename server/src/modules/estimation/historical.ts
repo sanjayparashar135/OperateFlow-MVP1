@@ -3,6 +3,7 @@ import type {
   IntegrationPlatform,
 } from '../../generated/prisma/client.js'
 import type { PrismaClient } from '../../db/prisma.js'
+import { isBrowserValidationFixture } from '../demo-data/test-artifacts.js'
 import {
   ESTIMATION_CATEGORIES,
   type EstimationBreakdown,
@@ -256,6 +257,7 @@ export async function retrieveHistoricalEstimates(
         : {}),
     },
     include: {
+      request: { select: { id: true, projectValues: true } },
       assessment: {
         select: {
           id: true,
@@ -284,6 +286,7 @@ export async function retrieveHistoricalEstimates(
   const seenFlowIds = new Set<string>()
 
   for (const candidate of candidates) {
+    if (isBrowserValidationFixture(candidate.request.projectValues)) continue
     if (seenKeys.has(candidate.issueKey)) continue
     if (seenFlowIds.has(candidate.flowId)) continue
     const assessment = candidate.assessment

@@ -76,6 +76,7 @@ export interface AuthUser {
     | 'ADMINISTRATOR'
     | 'DEVELOPMENT_LEAD'
     | 'DEVELOPER'
+    | 'OPERATIONS_LEAD'
   isActive: boolean
   canAccessObservability: boolean
 }
@@ -90,6 +91,9 @@ export interface Permissions {
   canAssessRequests: boolean
   canDecideOwnEstimate: boolean
   canPlanDelivery: boolean
+  canExecuteDelivery: boolean
+  canHandleEscalations: boolean
+  canExecuteOperations: boolean
   canManageUsers: boolean
   canConfigureTemplates: boolean
   canAccessObservability: boolean

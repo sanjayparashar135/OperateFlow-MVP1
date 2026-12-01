@@ -12,6 +12,14 @@ import {
   ASSESSMENT_PROMPT_VERSION,
   ESTIMATION_PROMPT_VERSION,
 } from '../estimation/assessment-agent.js'
+import {
+  DELIVERY_PLANNING_INSTRUCTIONS,
+  DELIVERY_PLANNING_PROMPT_VERSION,
+} from '../delivery/delivery-planning-agent.js'
+import {
+  DELIVERY_ESCALATION_INSTRUCTIONS,
+  DELIVERY_ESCALATION_PROMPT_VERSION,
+} from '../delivery/delivery-escalation-agent.js'
 import { AGENT_IDS, type AgentId } from './agent-ids.js'
 import { recordAdminAudit } from './audit.js'
 
@@ -101,6 +109,34 @@ export function bootstrapPromptDefinitions(): Array<{
       },
       description:
         'Bootstrap published RequestAssessmentAgent prompt (assessment-v1).',
+    },
+    {
+      agentId: AGENT_IDS.DELIVERY_PLANNING,
+      version: DELIVERY_PLANNING_PROMPT_VERSION,
+      content: composePromptContent({
+        stablePrefix: STABLE_SYSTEM_PREFIX,
+        instructions: DELIVERY_PLANNING_INSTRUCTIONS,
+      }),
+      contentParts: {
+        stablePrefix: STABLE_SYSTEM_PREFIX,
+        instructions: DELIVERY_PLANNING_INSTRUCTIONS,
+      },
+      description:
+        'Bootstrap published DeliveryPlanningAgent prompt (delivery-planning-v2). Concise business-oriented guidance; v1 retained as archived history.',
+    },
+    {
+      agentId: AGENT_IDS.DELIVERY_ESCALATION,
+      version: DELIVERY_ESCALATION_PROMPT_VERSION,
+      content: composePromptContent({
+        stablePrefix: STABLE_SYSTEM_PREFIX,
+        instructions: DELIVERY_ESCALATION_INSTRUCTIONS,
+      }),
+      contentParts: {
+        stablePrefix: STABLE_SYSTEM_PREFIX,
+        instructions: DELIVERY_ESCALATION_INSTRUCTIONS,
+      },
+      description:
+        'Bootstrap published DeliveryEscalationAgent prompt (delivery-escalation-v1). Dual technical/business rewrite; AI failure never blocks humans.',
     },
   ]
 }

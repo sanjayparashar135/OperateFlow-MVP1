@@ -19,6 +19,7 @@ const roleSchema = z.enum([
   'ADMINISTRATOR',
   'DEVELOPMENT_LEAD',
   'DEVELOPER',
+  'OPERATIONS_LEAD',
 ])
 
 async function ensureNotLastAdmin(

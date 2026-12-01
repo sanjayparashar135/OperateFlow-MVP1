@@ -16,6 +16,12 @@ export type DemoTableKey =
   | 'flowEstimationSnapshot'
   | 'estimationDecision'
   | 'requestHistoryEvent'
+  | 'deliveryResource'
+  | 'deliveryResourceSkill'
+  | 'resourceUnavailability'
+  | 'resourceAllocation'
+  | 'deliveryPlan'
+  | 'deliveryPlanningRecommendation'
   | 'aiTrace'
   | 'aiSpan'
   | 'aiDebugCapture'
@@ -189,6 +195,73 @@ export const DEMO_TABLE_CATALOG: DemoTableDefinition[] = [
     canEdit: false,
     canDelete: true,
     searchFields: ['id', 'requestId', 'eventType'],
+  },
+  {
+    key: 'deliveryResource',
+    friendlyName: 'Delivery resources',
+    tableName: 'DeliveryResource',
+    category: 'business_transactions',
+    categoryLabel: 'Business Transactions',
+    canView: true,
+    canEdit: true,
+    canDelete: false,
+    editableFields: ['displayName', 'dailyCapacityHours', 'isActive'],
+    searchFields: ['id', 'displayName', 'demoKey'],
+  },
+  {
+    key: 'deliveryResourceSkill',
+    friendlyName: 'Resource skills',
+    tableName: 'DeliveryResourceSkill',
+    category: 'business_transactions',
+    categoryLabel: 'Business Transactions',
+    canView: true,
+    canEdit: false,
+    canDelete: false,
+    searchFields: ['id', 'resourceId'],
+  },
+  {
+    key: 'resourceUnavailability',
+    friendlyName: 'Resource unavailability',
+    tableName: 'ResourceUnavailability',
+    category: 'business_transactions',
+    categoryLabel: 'Business Transactions',
+    canView: true,
+    canEdit: false,
+    canDelete: true,
+    searchFields: ['id', 'resourceId', 'reason'],
+  },
+  {
+    key: 'resourceAllocation',
+    friendlyName: 'Resource allocations',
+    tableName: 'ResourceAllocation',
+    category: 'business_transactions',
+    categoryLabel: 'Business Transactions',
+    canView: true,
+    canEdit: false,
+    canDelete: true,
+    searchFields: ['id', 'title', 'resourceId', 'requestId'],
+  },
+  {
+    key: 'deliveryPlan',
+    friendlyName: 'Delivery plans',
+    tableName: 'DeliveryPlan',
+    category: 'business_transactions',
+    categoryLabel: 'Business Transactions',
+    canView: true,
+    canEdit: false,
+    canDelete: true,
+    searchFields: ['id', 'requestId', 'flowId'],
+  },
+  {
+    key: 'deliveryPlanningRecommendation',
+    friendlyName: 'Planning recommendations',
+    tableName: 'DeliveryPlanningRecommendation',
+    category: 'business_transactions',
+    categoryLabel: 'Business Transactions',
+    canView: true,
+    canEdit: false,
+    canDelete: true,
+    searchFields: ['id', 'requestId', 'flowId'],
   },
   {
     key: 'aiTrace',

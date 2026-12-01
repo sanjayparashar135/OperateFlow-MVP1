@@ -19,6 +19,11 @@ export const AI_AGENT_OPTIONS = [
     legacy: false,
   },
   {
+    id: 'delivery_planning',
+    label: 'Delivery Planning',
+    legacy: false,
+  },
+  {
     id: 'estimation_analysis',
     label: 'Estimation Analysis',
     legacy: true,
@@ -53,8 +58,10 @@ export function isLegacyAgent(agentId: string | null | undefined): boolean {
 const WORKFLOW_LABELS: Record<string, string> = {
   intelligent_intake_turn: 'Intelligent Intake',
   request_assessment: 'Request Assessment',
+  delivery_planning: 'Delivery Planning',
   evaluation_intent_classification: 'Evaluation · Intent Classification',
   evaluation_request_assessment: 'Evaluation · Request Assessment',
+  evaluation_delivery_planning: 'Evaluation · Delivery Planning',
   estimation_analysis: 'Estimation Analysis (legacy)',
   intent_classification: 'Intent Classification',
 }

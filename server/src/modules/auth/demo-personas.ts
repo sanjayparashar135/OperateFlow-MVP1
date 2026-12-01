@@ -70,6 +70,15 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
     canAccessObservability: false,
   },
   {
+    key: 'operations-lead',
+    email: 'ops@demo.operateflow.local',
+    name: 'Taylor Ops',
+    role: 'OPERATIONS_LEAD',
+    title: 'Operations Lead',
+    description: 'Coordinate SIT, UAT, and production handover.',
+    canAccessObservability: false,
+  },
+  {
     key: 'operateflow-administrator',
     email: 'admin@demo.operateflow.local',
     name: 'Morgan Admin',
