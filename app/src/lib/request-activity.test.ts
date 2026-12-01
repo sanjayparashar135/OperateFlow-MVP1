@@ -6,7 +6,7 @@ describe('buildRequesterActivityEvents', () => {
     const events = buildRequesterActivityEvents({
       publicId: 'OF-REQ-00019',
       submittedAt: '2026-03-01T10:00:00.000Z',
-      requesterName: 'Alex Requester',
+      requesterName: 'John Requester',
       flows: [
         {
           flowId: 'flow-1',
@@ -27,7 +27,7 @@ describe('buildRequesterActivityEvents', () => {
       'Request submitted',
       'Architect estimate finalized',
     ])
-    expect(events[0]?.actor).toBe('Alex Requester')
+    expect(events[0]?.actor).toBe('John Requester')
     expect(events[1]?.detail).toBe('FLOW-1 · Primary')
     expect(events[1]?.actor).toBeUndefined()
   })

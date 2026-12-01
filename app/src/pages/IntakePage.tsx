@@ -767,24 +767,6 @@ export function IntakePage() {
               onReviewSubmit={() => {
                 if (data) navigate(`/requests/${data.request.id}`)
               }}
-              onMessageFeedback={async (messageId, helpful) => {
-                const id = requestIdRef.current
-                if (!id) return
-                try {
-                  await apiRequest(
-                    `/api/v1/requests/${id}/messages/${messageId}/feedback`,
-                    {
-                      method: 'POST',
-                      body: JSON.stringify({
-                        helpful,
-                        reason: helpful ? undefined : 'unhelpful_response',
-                      }),
-                    },
-                  )
-                } catch {
-                  // Non-blocking for the requester.
-                }
-              }}
             />
           </ErrorBoundary>
         </div>

@@ -27,7 +27,7 @@ function candidate(
 
 describe('resolveRecommendedResourceId', () => {
   const candidates = [
-    candidate({ resourceId: 'riley', name: 'Riley Developer' }),
+    candidate({ resourceId: 'riley', name: 'David Developer' }),
     candidate({
       resourceId: 'parker',
       name: 'Parker Singh',
@@ -108,7 +108,7 @@ describe('resolveRecommendedResourceId', () => {
 
 describe('nextSelectedResourceId', () => {
   const candidates = [
-    candidate({ resourceId: 'riley', name: 'Riley Developer' }),
+    candidate({ resourceId: 'riley', name: 'David Developer' }),
     candidate({ resourceId: 'avery', name: 'Avery Chen' }),
   ]
 
@@ -176,7 +176,7 @@ describe('resolveProposedCompletion', () => {
         previewCompletion: '2026-12-28',
         selectedCandidate: candidate({
           resourceId: 'riley',
-          name: 'Riley Developer',
+          name: 'David Developer',
           proposedCompletionDate: '2026-12-28',
         }),
       }),

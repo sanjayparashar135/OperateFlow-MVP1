@@ -19,8 +19,8 @@ export const DEMO_RESOURCE_DEFINITIONS = [
   {
     demoKey: 'riley',
     email: 'developer@demo.operateflow.local',
-    name: 'Riley Developer',
-    displayName: 'Riley Developer',
+    name: 'David Developer',
+    displayName: 'David Developer',
     reuseExistingPersona: true,
     skills: [
       { technology: 'OIC' as const, proficiency: 'ADVANCED' as const },
@@ -176,6 +176,12 @@ export async function ensureDemoDeliveryResources(
           role: 'DEVELOPER',
           isActive: true,
         },
+      })
+    } else if (user.name !== def.name) {
+      // Keep linked persona display name aligned with the resource definition.
+      user = await prisma.user.update({
+        where: { id: user.id },
+        data: { name: def.name, isActive: true },
       })
     }
 

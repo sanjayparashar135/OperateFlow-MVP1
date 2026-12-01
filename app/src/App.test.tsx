@@ -161,7 +161,7 @@ describe('application shell navigation', () => {
         {
           id: 'dev',
           email: 'dev@demo',
-          name: 'Riley',
+          name: 'David',
           role: 'DEVELOPER',
           isActive: true,
           canAccessObservability: false,
@@ -178,7 +178,7 @@ describe('application shell navigation', () => {
         {
           id: 'lead',
           email: 'lead@demo',
-          name: 'Casey',
+          name: 'Sreekanth',
           role: 'DEVELOPMENT_LEAD',
           isActive: true,
           canAccessObservability: false,

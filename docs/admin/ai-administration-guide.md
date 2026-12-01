@@ -13,7 +13,7 @@ Practical guide for the OperateFlow Administrator persona introduced in Build 7,
 ## Access
 
 1. Set `AUTH_MODE=demo`.
-2. Select **OperateFlow Administrator** (Morgan Admin).
+2. Select **OperateFlow Administrator** (Omer Admin).
 3. Open **AI Administration** in the sidebar.
 
 Business personas cannot access admin routes, debug payloads, prompt changes, model changes, or evaluation APIs.

@@ -43,10 +43,6 @@ interface IntakeChatProps {
   onRetry?: () => Promise<void>
   canRetry?: boolean
   disabled?: boolean
-  onMessageFeedback?: (
-    messageId: string,
-    helpful: boolean,
-  ) => void | Promise<void>
 }
 
 const WELCOME =
@@ -67,13 +63,9 @@ export function IntakeChat({
   onRetry,
   canRetry,
   disabled,
-  onMessageFeedback,
 }: IntakeChatProps) {
   const [draft, setDraft] = useState('')
   const [selected, setSelected] = useState<Record<string, string[]>>({})
-  const [feedbackGiven, setFeedbackGiven] = useState<Record<string, boolean>>(
-    {},
-  )
   const bottomRef = useRef<HTMLDivElement>(null)
 
   const activeOptionsMessage = useMemo(() => {
@@ -200,36 +192,6 @@ export function IntakeChat({
             >
               <MessageBody content={message.content} />
             </div>
-
-            {message.role === 'ASSISTANT' &&
-            onMessageFeedback &&
-            !message.pending &&
-            !message.id.startsWith('local-') &&
-            !feedbackGiven[message.id] ? (
-              <div className="mr-auto flex max-w-[92%] items-center gap-2 px-1">
-                <span className="text-[11px] text-of-ink-muted">Helpful?</span>
-                <button
-                  type="button"
-                  className="text-[11px] text-of-ink-secondary underline"
-                  onClick={() => {
-                    setFeedbackGiven((prev) => ({ ...prev, [message.id]: true }))
-                    void onMessageFeedback(message.id, true)
-                  }}
-                >
-                  Yes
-                </button>
-                <button
-                  type="button"
-                  className="text-[11px] text-of-ink-secondary underline"
-                  onClick={() => {
-                    setFeedbackGiven((prev) => ({ ...prev, [message.id]: true }))
-                    void onMessageFeedback(message.id, false)
-                  }}
-                >
-                  No
-                </button>
-              </div>
-            ) : null}
 
             {message.role === 'ASSISTANT' &&
             message.responseOptions &&

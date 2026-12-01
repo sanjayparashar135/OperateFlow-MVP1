@@ -27,7 +27,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
   {
     key: 'requester',
     email: 'requester@demo.operateflow.local',
-    name: 'Alex Requester',
+    name: 'John Requester',
     role: 'REQUESTER',
     title: 'Requester',
     description: 'Describe business needs and submit requests.',
@@ -36,7 +36,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
   {
     key: 'solution-architect',
     email: 'architect@demo.operateflow.local',
-    name: 'Sam Architect',
+    name: 'Sanjay Architect',
     role: 'SOLUTION_ARCHITECT',
     title: 'Solution Architect',
     description: 'Assess requirements and approve effort.',
@@ -45,7 +45,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
   {
     key: 'project-manager',
     email: 'pm@demo.operateflow.local',
-    name: 'Jordan Manager',
+    name: 'Blake Manager',
     role: 'PROJECT_MANAGER',
     title: 'Project Manager',
     description: 'Review requests and delivery readiness.',
@@ -54,7 +54,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
   {
     key: 'development-lead',
     email: 'lead@demo.operateflow.local',
-    name: 'Casey Lead',
+    name: 'Sreekanth Lead',
     role: 'DEVELOPMENT_LEAD',
     title: 'Development Lead',
     description: 'Review approved integration work.',
@@ -63,7 +63,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
   {
     key: 'developer',
     email: 'developer@demo.operateflow.local',
-    name: 'Riley Developer',
+    name: 'David Developer',
     role: 'DEVELOPER',
     title: 'Developer',
     description: 'Access integration requirements.',
@@ -72,7 +72,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
   {
     key: 'operations-lead',
     email: 'ops@demo.operateflow.local',
-    name: 'Taylor Ops',
+    name: 'William Ops',
     role: 'OPERATIONS_LEAD',
     title: 'Operations Lead',
     description: 'Coordinate SIT, UAT, and production handover.',
@@ -81,7 +81,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
   {
     key: 'operateflow-administrator',
     email: 'admin@demo.operateflow.local',
-    name: 'Morgan Admin',
+    name: 'Omer Admin',
     role: 'ADMINISTRATOR',
     title: 'OperateFlow Administrator',
     description: 'Manage AI operations and configuration.',
