@@ -2,7 +2,12 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { OperateFlowMark } from '../components/brand/OperateFlowMark'
 import { IntegrationNetwork } from '../components/brand/IntegrationNetwork'
-import { PrimaryButton, SecondaryButton } from '../components/ui/Field'
+import {
+  FieldLabel,
+  PrimaryButton,
+  SecondaryButton,
+  TextSelect,
+} from '../components/ui/Field'
 import { useAuth } from '../context/AuthContext'
 import { ApiError, type DemoPersona } from '../lib/api'
 import { getHomePath } from '../lib/home-path'
@@ -157,48 +162,30 @@ export function LandingPage() {
                   <p className="text-sm text-of-ink-muted">Loading personas…</p>
                 ) : (
                   <>
-                    <ul
-                      className="m-0 list-none divide-y divide-of-border overflow-hidden rounded-lg border border-of-border p-0"
-                      role="listbox"
-                      aria-label="Workspace personas"
-                    >
-                      {personas.map((persona) => {
-                        const isSelected = selectedKey === persona.key
-                        const roleLabel = formatRoleLabel(persona.role)
-                        return (
-                          <li key={persona.key}>
-                            <button
-                              type="button"
-                              role="option"
-                              aria-selected={isSelected}
-                              disabled={submitting || loading}
-                              onClick={() => setSelectedKey(persona.key)}
-                              className={`flex w-full items-center gap-3 px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-of-primary/30 disabled:cursor-not-allowed disabled:opacity-60 ${
-                                isSelected
-                                  ? 'bg-of-primary-soft'
-                                  : 'bg-of-surface hover:bg-of-canvas'
-                              }`}
-                            >
-                              <span
-                                className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
-                                  isSelected
-                                    ? 'border-of-primary bg-of-primary'
-                                    : 'border-of-border-strong bg-of-surface'
-                                }`}
-                                aria-hidden="true"
-                              >
-                                {isSelected ? (
-                                  <span className="h-1.5 w-1.5 rounded-full bg-white" />
-                                ) : null}
-                              </span>
-                              <span className="min-w-0 flex-1 text-sm font-medium text-of-ink">
-                                {roleLabel}
-                              </span>
-                            </button>
-                          </li>
-                        )
-                      })}
-                    </ul>
+                    <div>
+                      <FieldLabel
+                        htmlFor="landing-persona"
+                        showOptionalHint={false}
+                      >
+                        Workspace persona
+                      </FieldLabel>
+                      <TextSelect
+                        id="landing-persona"
+                        value={selectedKey ?? ''}
+                        disabled={
+                          submitting || loading || personas.length === 0
+                        }
+                        onChange={(event) =>
+                          setSelectedKey(event.target.value || null)
+                        }
+                      >
+                        {personas.map((persona) => (
+                          <option key={persona.key} value={persona.key}>
+                            {formatRoleLabel(persona.role)}
+                          </option>
+                        ))}
+                      </TextSelect>
+                    </div>
 
                     <div className="mt-3">
                       <PrimaryButton

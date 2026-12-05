@@ -81,7 +81,7 @@ export const DEMO_PERSONAS: DemoPersonaDefinition[] = [
   {
     key: 'operateflow-administrator',
     email: 'admin@demo.operateflow.local',
-    name: 'Omer Admin',
+    name: 'OperateFlow Admin',
     role: 'ADMINISTRATOR',
     title: 'OperateFlow Administrator',
     description: 'Manage AI operations and configuration.',
